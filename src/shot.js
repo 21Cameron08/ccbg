@@ -244,3 +244,173 @@ export function planShot(p0, hoopIdx, quality, err = 0, rnd = Math.random) {
   plan.made = r.made; plan.kind = 'heave'; plan.rim = r.rim; plan.board = r.board;
   return plan;
 }
+
+// ------------------------------------------------------------------ layup ---
+/** One-foot layup timeline. Times in the air are seconds after the takeoff foot leaves the floor. */
+export const LAY = {
+  plant: 0.19,      // takeoff foot on the floor
+  ideal: 0.24,      // perfect moment to let go of the button: just before the top of the jump
+  auto: 0.42,       // still holding on the way down: it goes anyway, late
+  minUp: 0.10,      // earliest the arm can finish
+  stroke: 0.05,     // button release -> ball leaves the fingers
+  recover: 0.30,    // landing -> back to normal
+};
+
+/** Layups are easier to time than jumpers; speed and a tight angle take some of that back. */
+export function layWindows(speed, sideDeg) {
+  let green = curve([[2.4, 0.078], [4.7, 0.064], [7.1, 0.05]], speed);
+  if (sideDeg > 58) green *= 0.86;
+  return { green, yellow: 0.165 };
+}
+
+/**
+ * Launch for a layup released from p0 (close to the rim, below it).
+ * Same contract as planShot: the outcome comes from the release, then a launch
+ * is searched for whose real flight off the glass / over the rim produces it.
+ */
+export function planLayup(p0, hoopIdx, quality, err = 0, rnd = Math.random) {
+  const hoop = HOOPS[hoopIdx];
+  const dx = hoop.cx - p0.x, dz = hoop.cz - p0.z;
+  const D = Math.hypot(dx, dz);
+  const ux = D > 0.03 ? dx / D : hoop.sg, uz = D > 0.03 ? dz / D : 0;
+  const lx = -uz, lz = ux;
+  const spin = 3 + rnd() * 4;                  // a little backspin off the fingertips
+  const w = { x: -uz * spin, y: 0, z: ux * spin };
+  const v = { x: 0, y: 0, z: 0 };
+  const plan = { v: { x: 0, y: 0, z: 0 }, w, made: false, kind: '', rim: 0, board: 0, tries: 0, dist: D, layup: true };
+  let tries = 0;
+  // flights are well under half a second: plain ballistics picks the launch, the full sim judges it
+  const to = (tx, ty, tz, T) => {
+    v.x = (tx - p0.x) / T; v.y = (ty - p0.y) / T + 0.5 * G * T; v.z = (tz - p0.z) / T;
+    tries++;
+    return predictShot(p0, v, w);
+  };
+  const keep = (r, kind) => {
+    plan.v.x = v.x; plan.v.y = v.y; plan.v.z = v.z;
+    plan.made = r.made; plan.kind = kind; plan.rim = r.rim; plan.board = r.board; plan.tries = tries;
+    return plan;
+  };
+
+  // off the glass: reach the board just past the top of the arc, so it kisses and drops
+  const xc = hoop.sg * (BOARD_X - BALL_R);
+  const glassAim = { y: 0, z: 0, T: 0, ok: false };
+  const solveGlass = (kT) => {
+    const hxm = 2 * xc - hoop.cx;
+    const par = (xc - p0.x) / (hxm - p0.x);
+    if (!(par > 0.05 && par < 1)) return false;
+    let ya = RIM_Y + 0.34, za = p0.z + (hoop.cz - p0.z) * par, T = 0;
+    const s = _b;
+    for (let i = 0; i < 9; i++) {
+      T = Math.sqrt(2 * Math.max(ya - p0.y, 0.06) / G) * kT;
+      s.vx = (xc - p0.x) / T; s.vy = (ya - p0.y) / T - 0.5 * G * T; s.vz = (za - p0.z) / T;
+      s.wx = w.x; s.wy = 0; s.wz = w.z;
+      bounce(s, -hoop.sg, 0, 0, SURF.board.e, SURF.board.mu);
+      const tb = (hoop.cx - xc) / s.vx;
+      if (!(tb > 0)) return false;
+      const yh = ya + s.vy * tb - 0.5 * G * tb * tb, zh = za + s.vz * tb;
+      ya -= (yh - RIM_Y - 0.03) * 0.8;
+      za -= (zh - hoop.cz) * 0.8;
+      if (ya < RIM_Y + 0.13 || ya > 3.8 || Math.abs(za - hoop.cz) > 0.8) return false;
+    }
+    glassAim.y = ya; glassAim.z = za; glassAim.T = T; glassAim.ok = true;
+    return true;
+  };
+  const glass = () => {
+    for (const kT of [1.12, 1.04, 1.22]) {
+      if (!solveGlass(kT)) continue;
+      for (let i = 0; i < 8; i++) {
+        const j = i === 0 ? 0 : 1;
+        const r = to(xc, glassAim.y + gauss(rnd) * 0.02 * j, glassAim.z + gauss(rnd) * 0.02 * j, glassAim.T * (1 + gauss(rnd) * 0.03 * j));
+        if (r.made && r.board && r.first === 'board') return keep(r, r.rim ? 'glass+rim' : 'glass');
+      }
+    }
+    return null;
+  };
+  // over the front: a low arc that just clears the rim and settles in
+  const rollT = (apex) => {
+    const vy = Math.sqrt(2 * G * Math.max(apex - p0.y, 0.02));
+    return (vy + Math.sqrt(Math.max(vy * vy - 2 * G * (RIM_Y + 0.02 - p0.y), 0))) / G;
+  };
+  const roll = () => {
+    for (let i = 0; i < 14; i++) {
+      const apex = Math.max(RIM_Y, p0.y) + 0.24 + rnd() * 0.2;
+      const a = i === 0 ? 0 : gauss(rnd) * 0.03, b = i === 0 ? 0 : gauss(rnd) * 0.03;
+      const r = to(hoop.cx + ux * a + lx * b, RIM_Y + 0.02, hoop.cz + uz * a + lz * b, rollT(apex));
+      if (r.made && !r.board) return keep(r, r.rim ? 'roll+rim' : 'roll');
+    }
+    return null;
+  };
+
+  const side = Math.acos(clamp(ux * hoop.sg, -1, 1)) / DEG;          // 0 = straight on
+  const wantMake = quality.zone === 'green' || (quality.zone === 'yellow' && rnd() < quality.p);
+  if (wantMake) {
+    const order = rnd() < (side > 16 ? 0.9 : 0.4) ? [glass, roll] : [roll, glass];
+    for (const f of order) {
+      const got = f();
+      if (got) return got;
+    }
+    // awkward spot: anything that goes in
+    for (let i = 0; i < 30; i++) {
+      const r = to(hoop.cx + gauss(rnd) * 0.05, RIM_Y + 0.02, hoop.cz + gauss(rnd) * 0.05, rollT(Math.max(RIM_Y, p0.y) + 0.2 + rnd() * 0.5));
+      if (r.made) return keep(r, r.board ? 'glass' : 'roll');
+    }
+  }
+
+  // a miss: early leaves it short on the front of the rim, late is too hard off the glass
+  const sev = quality.sev || 0;
+  const early = err < 0;
+  const haveGlass = solveGlass(1.12);
+  for (let i = 0; i < 46; i++) {
+    const grow = 1 + i * 0.06;
+    let r;
+    if (haveGlass && rnd() < (early ? 0.3 : 0.75)) {
+      // too high / too hard / off line on the glass
+      const up = (0.10 + rnd() * 0.16 + sev * 0.25) * grow * (rnd() < 0.8 ? 1 : -0.6);
+      const wide = gauss(rnd) * (0.07 + sev * 0.1) * grow;
+      r = to(xc, glassAim.y + up, glassAim.z + wide, glassAim.T * (1 - (0.08 + rnd() * 0.14) * (early ? -0.4 : 1)));
+    } else {
+      const mag = (0.17 + rnd() * 0.12 + sev * 0.2) * grow;
+      const phi = clamp(gauss(rnd) * 35, -80, 80) * DEG;
+      const a = (early || rnd() < 0.35 ? -1 : 1) * mag * Math.cos(phi), b = mag * Math.sin(phi);
+      r = to(hoop.cx + ux * a + lx * b, RIM_Y + 0.02, hoop.cz + uz * a + lz * b, rollT(Math.max(RIM_Y, p0.y) + 0.2 + rnd() * 0.25));
+    }
+    if (!r.made && (i > 28 || (r.first && r.first !== 'floor'))) {
+      const kind = !r.first || r.first === 'floor' ? 'airball' : r.rim ? 'rim out' : r.board ? 'glass out' : 'miss';
+      return keep(r, kind);
+    }
+  }
+  // nothing found: leave it well short
+  const r = to(hoop.cx - ux * 0.6, RIM_Y - 0.2, hoop.cz - uz * 0.6, 0.35);
+  return keep(r, r.made ? 'roll' : 'airball');
+}
+
+/**
+ * Footwork for a layup: how long until the takeoff foot leaves the floor, and how fast
+ * the body is still travelling when it does. d: distance to the rim, v0: speed now,
+ * gap: gait cycles until the takeoff foot next lands, cadence: cycles / s.
+ * Returns null when the steps don't fit (too close, too far).
+ */
+export const LAY_RB = 0.9;           // body is this far from the rim centre when the ball leaves the hand
+export function layupApproach(d, v0, gap, cadence, loose = false) {
+  const tRel = LAY.ideal + LAY.stroke, kA = 0.66;
+  const vHi = clamp(v0 + 0.3, 2.2, 4.6), vLo = loose ? 1.7 : 2.0;
+  const fast = loose ? 2.5 : 1.75, slow = loose ? 0.45 : 0.62;
+  const TgOf = (vT) => (d - LAY_RB - kA * tRel * vT) * 2 / (v0 + vT);
+  const lo = Math.max(TgOf(vHi), LAY.plant + 0.02), hi = Math.min(TgOf(vLo), 0.74);
+  if (!(hi >= lo)) return null;
+  let best = null;
+  for (const g of gap < 0.3 ? [gap, gap + 1] : [gap]) {
+    // strides can be lengthened or chopped, within reason
+    const a = Math.max(lo, LAY.plant + g / (fast * cadence)), b = Math.min(hi, LAY.plant + g / (slow * cadence));
+    if (!(b >= a)) continue;
+    const vPref = clamp(v0 * 0.8, 2.6, 4.4);
+    const Tg = clamp(Math.max(TgOf(vPref), LAY.plant + g / (1.25 * cadence)), a, b);
+    const cost = Math.abs(Math.log((g / Math.max(Tg - LAY.plant, 1e-3)) / cadence)) + (g > 1 ? 0.25 : 0);
+    if (!best || cost < best.cost) best = { Tg, gap: g, cost };
+  }
+  if (!best) return null;
+  const Tg = best.Tg;
+  const vT = clamp((d - LAY_RB - v0 * Tg / 2) / (kA * tRel + Tg / 2), vLo, vHi);
+  const vz0 = 3.15 + 0.35 * saturate((v0 - 2.5) / 4.6);
+  return { Tg, gap: best.gap, vT, vAir: vT * kA, vz0, Ta: 2 * vz0 / G, tRel };
+}

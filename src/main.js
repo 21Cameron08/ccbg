@@ -6,7 +6,6 @@ import { GameCamera } from './camera.js';
 import { GameAudio } from './audio.js';
 import { setupArena, bakeEnvironment, makeBlob } from './arena.js';
 import { BALL_R } from './dribble.js';
-import { SHOT } from './shot.js';
 import { MOVE, HOP } from './moves.js';
 import { clamp, saturate } from './util.js';
 
@@ -153,12 +152,12 @@ const _mp = new THREE.Vector3(), _mr = new THREE.Vector3();
 const ZONE = { good: 'var(--good)', mid: 'var(--mid)', bad: 'var(--bad)' };
 
 function updateMeter(dt) {
-  const sh = player.shot;
+  const sh = player.shot || player.lay;
   if (sh && sh !== meter.shot) {
     // a new shot: paint the release windows for this distance
     meter.shot = sh;
     meter.judged = false;
-    const T = SHOT.auto, c = SHOT.ideal / T, g = sh.win.green / T, y = sh.win.yellow / T;
+    const T = sh.auto - sh.t0, c = (sh.ideal - sh.t0) / T, g = sh.win.green / T, y = sh.win.yellow / T;
     const pc = (v) => `${(clamp(v, 0, 1) * 100).toFixed(1)}%`;
     meterTrack.style.background = `linear-gradient(to top, ${ZONE.bad} ${pc(c - y)}, ${ZONE.mid} ${pc(c - y)} ${pc(c - g)}, ${ZONE.good} ${pc(c - g)} ${pc(c + g)}, ${ZONE.mid} ${pc(c + g)} ${pc(c + y)}, ${ZONE.bad} ${pc(c + y)})`;
     meterEl.className = 'meter on';
@@ -166,7 +165,7 @@ function updateMeter(dt) {
   }
   const m = meter.shot;
   if (!m) return;
-  const f = saturate((m.up === null ? m.t : m.up) / SHOT.auto);
+  const f = saturate(((m.up === null ? m.t : m.up) - m.t0) / (m.auto - m.t0));
   meterTick.style.bottom = `${f * 100}%`;
   meterFill.style.bottom = `${f * 100}%`;
   if (m.judge && !meter.judged) {

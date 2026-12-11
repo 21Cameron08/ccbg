@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Rig, basisQuat, qx, qy, qz } from './rig.js';
 import { DribbleCurve, BALL_R } from './dribble.js';
 import { BallSim, HOOPS } from './ballphys.js';
-import { SHOT, shotWindows, judgeRelease, planShot } from './shot.js';
+import { SHOT, shotWindows, judgeRelease, planShot, LAY, LAY_RB, layWindows, planLayup, layupApproach } from './shot.js';
 import { MOVE, HOP, solveBounce, bounceY, hopS } from './moves.js';
 import { TAU, clamp, lerp, saturate, smoothstep, frac, angleDelta, damp, curve, spring } from './util.js';
 
@@ -101,6 +101,7 @@ export class Player {
     this.sim = new BallSim();
     this.mode = 'dribble';                // 'dribble' | 'hands' (shot in progress) | 'free'
     this.shot = null;
+    this.lay = null;                      // layup in progress
     this.free = null;
     this.jumpY = 0;
     this.catchT = 1;
@@ -143,30 +144,38 @@ export class Player {
     if (!shoot) this._wantShot = false;
     const mvBusy = !!this.mv && this.mv.phase !== 'done';
     // a shot waits for the ball to be in a hand and, out of a hop, for the lead foot to be down
-    if (this._wantShot && !this.shot && this.mode === 'dribble' && this.catchT >= 1 && !mvBusy
+    if (this._wantShot && !this.shot && !this.lay && this.mode === 'dribble' && this.catchT >= 1 && !mvBusy
       && !(this.hop && this.hop.t < this.hop.T * 0.84)) {
       this._wantShot = false;
-      if (this.hop) this._endHop();
+      const hopped = !!this.hop;
+      if (hopped) this._endHop();
       this.mv = null;
-      this._startShot();
+      // attacking the rim on the move is a layup; anything else is a jumper
+      if (hopped || !this._startLayup(wish)) this._startShot();
     }
     const bf = this._buf;
     if (bf) {
-      if (this.time - bf.at > 0.28 || this.mode !== 'dribble' || this.shot) this._buf = null;
+      if (this.time - bf.at > 0.28 || this.mode !== 'dribble' || this.shot || this.lay) this._buf = null;
       else if (!mvBusy && !this.hop) {
         this._buf = null;
         if (bf.hop) this._startHop(bf.hop, bf.side); else this._startMove(bf.move);
       }
     }
     if (this.shot) this._shotClock(dt, shoot);
-    const sh = this.shot;
-    const locked = !!sh && sh.t < SHOT.land + 0.06;
+    if (this.lay) this._layClock(dt, shoot);
+    const sh = this.shot, ly = this.lay;
+    const scripted = !!ly && ly.t < ly.Tl;
+    const locked = (!!sh && sh.t < SHOT.land + 0.06) || scripted;
     this.jumpY = 0;
     if (sh && sh.t > SHOT.takeoff && sh.t < SHOT.land) {
       const u = sh.t - SHOT.takeoff;
       this.jumpY = SHOT.v0 * u - 4.905 * u * u;
     }
-    this._move(dt, locked ? ZERO : wish, sprint && !locked, locked);
+    if (scripted && ly.t > ly.Tg) {
+      const u = ly.t - ly.Tg;
+      this.jumpY = Math.max(0, ly.vz0 * u - 4.905 * u * u);
+    }
+    this._move(dt, locked ? ZERO : wish, sprint && !locked, locked && !scripted);
     this._gaitAndDribble(dt);
     this._ball(dt);
     this._pose(dt, locked ? ZERO : wish);
@@ -178,13 +187,13 @@ export class Player {
   // --------------------------------------------------------- dribble moves ---
   /** type: 'cross' | 'legs' | 'back'. Runs now, or as soon as the current move lets go. */
   move(type) {
-    if (this.mode !== 'dribble' || this.shot || !MOVE[type]) return;
+    if (this.mode !== 'dribble' || this.shot || this.lay || !MOVE[type]) return;
     this._buf = { move: type, at: this.time };
   }
 
   /** kind: 'side' (side: +1 the player's left, -1 right) | 'back'. */
   hopMove(kind, side = 1) {
-    if (this.mode !== 'dribble' || this.shot) return;
+    if (this.mode !== 'dribble' || this.shot || this.lay) return;
     this._buf = { hop: kind, side, at: this.time };
   }
 
@@ -348,7 +357,7 @@ export class Player {
     const h = HOOPS[hoop];
     const dist = Math.hypot(h.cx - this.pos.x, h.cz - this.pos.z);
     this.shot = {
-      t: 0, hoop, dist,
+      t: 0, hoop, dist, t0: 0, ideal: SHOT.ideal, auto: SHOT.auto,
       win: shotWindows(dist, this.speed),
       up: null, strokeAt: null, released: false, relT: null,
       err: 0, judge: null, plan: null,
@@ -423,6 +432,118 @@ export class Player {
     return out.lerp(_p1, Math.pow(s, 1.5));
   }
 
+  // --------------------------------------------------------------- layup ---
+  /**
+   * A one-foot layup, if the player is attacking the rim: on the move, heading at the
+   * basket with the stick pushed that way, and close enough for the steps to fit.
+   * Returns false when it should be a jump shot instead.
+   */
+  _startLayup(wish) {
+    const hoop = this.pos.x >= 0 ? 0 : 1, h = HOOPS[hoop];
+    const dx = h.cx - this.pos.x, dz = h.cz - this.pos.z;
+    const d = Math.hypot(dx, dz), v0 = this.speed;
+    if (v0 < 2.4 || d < 1.7 || d > 5.9) return false;
+    const ux = dx / d, uz = dz / d;
+    if ((this.vel.x * ux + this.vel.z * uz) / v0 < 0.57) return false;            // not going at it
+    const wm = Math.hypot(wish.x, wish.z);
+    if (wm < 0.3 || (wish.x * ux + wish.z * uz) / wm < 0.42) return false;        // stick isn't asking for it
+    if (h.sg * ux < 0.26) return false;                                           // from behind the backboard
+    // outside hand on either side of the rim; down the middle it stays in the hand that has it
+    const side = -h.sg * uz;                       // + : the player is to the right of the rim as they face it
+    const strong = Math.abs(side) > 0.24;
+    let hand = strong ? (side > 0 ? -1 : 1) : this.hand;
+    // takeoff foot is the one opposite the shooting hand; the strides are stretched or chopped to land it
+    const c = this.cadence || 1.4;
+    const gapOf = (hd) => frac((hd < 0 ? 0 : 0.5) - this.gait);
+    const tries = strong ? [[hand, false], [hand, true], [-hand, false], [-hand, true]]
+      : [[hand, false], [-hand, false], [hand, true], [-hand, true]];
+    let ap = null;
+    for (const [hd, loose] of tries) {
+      ap = layupApproach(d, v0, gapOf(hd), c, loose);
+      if (ap) { hand = hd; break; }
+    }
+    if (!ap) return false;
+    const air = ap.vAir * ap.tRel;
+    const sideDeg = Math.acos(clamp(h.sg * ux, -1, 1)) / DEG;
+    this.lay = {
+      t: 0, hoop, dist: d, hand, foot: hand < 0 ? 'L' : 'R',
+      Tg: ap.Tg, ts: ap.Tg - LAY.plant, Ta: ap.Ta, Tl: ap.Tg + ap.Ta, end: ap.Tg + ap.Ta + LAY.recover,
+      t0: ap.Tg - 0.30, ideal: ap.Tg + LAY.ideal, auto: ap.Tg + LAY.auto,
+      v0, vT: ap.vT, vAir: ap.vAir, vz0: ap.vz0, gLeft: ap.gap,
+      dir: { x: ux, z: uz }, airDir: { x: ux, z: uz },
+      PT: { x: h.cx - ux * (LAY_RB + air), z: h.cz - uz * (LAY_RB + air) },
+      RB: { x: h.cx - ux * LAY_RB, z: h.cz - uz * LAY_RB },
+      win: layWindows(v0, sideDeg),
+      up: null, strokeAt: null, released: false, relT: null, err: 0, judge: null, plan: null,
+      c0: this.crouch, gathered: this.dribble < this.curve.pRelease, gatherT: 0,
+      planted: false, airborne: false, landed: false, pos0: V(), feet: null,
+      relWrist: V(),
+    };
+    this.mode = 'hands';
+    this.events.push({ type: 'shotStart', layup: true });
+    return true;
+  }
+
+  _layClock(dt, held) {
+    const ly = this.lay;
+    ly.t += dt;
+    if (ly.up === null && (!held || ly.t >= ly.auto)) {
+      ly.up = Math.min(ly.t, ly.auto);
+      ly.err = ly.up - ly.ideal;
+      ly.judge = judgeRelease(ly.err, ly.win, 0);
+      ly.strokeAt = Math.max(ly.up, ly.Tg + LAY.minUp);
+      this.events.push({ type: 'shotJudge', zone: ly.judge.zone, err: ly.err });
+    }
+    if (ly.strokeAt !== null && !ly.released && ly.t >= ly.strokeAt + LAY.stroke) this._layRelease();
+    if (ly.t >= ly.end) this.lay = null;
+  }
+
+  _layRelease() {
+    const ly = this.lay;
+    const p0 = { x: this.ballPos.x, y: this.ballPos.y, z: this.ballPos.z };
+    const plan = planLayup(p0, ly.hoop, ly.judge, ly.err);
+    this.sim.launch(p0, plan.v, plan.w);
+    ly.released = true;
+    ly.relT = ly.t;
+    ly.plan = plan;
+    this.mode = 'free';
+    this.free = { t: 0, shot: true, hoop: ly.hoop, resolved: false, made: false, since: 0, floor: 0, catchable: false, passCd: 0 };
+    this.ball.scale.set(1, 1, 1);
+    this.events.push({ type: 'release', zone: ly.judge.zone, kind: plan.kind, layup: true });
+  }
+
+  /** Hips below standing height through the layup: sink onto the plant foot, drive up, absorb the landing. */
+  _layCrouch(t) {
+    const ly = this.lay, dip = 0.2, dipT = ly.ts + 0.07, absorb = 0.13;
+    if (t < ly.ts) return lerp(ly.c0, 0.15, smoothstep(0, Math.max(ly.ts, 0.05), t));
+    if (t < dipT) return lerp(0.15, dip, smoothstep(ly.ts, dipT, t));
+    if (t < ly.Tg) {
+      const d = ly.Tg - dipT;
+      return hermite(dip, 0, 0, -ly.vz0 * d, (t - dipT) / d);
+    }
+    if (t < ly.Tl) return 0.03 * smoothstep(ly.Tg, ly.Tg + 0.15, t) * (1 - smoothstep(ly.Tl - 0.12, ly.Tl, t));
+    if (t < ly.Tl + absorb) return hermite(0, ly.vz0 * absorb, 0.21, 0, (t - ly.Tl) / absorb);
+    return lerp(0.21, 0.125, smoothstep(ly.Tl + absorb, ly.end, t));
+  }
+
+  /** Ball centre in model space: tucked on the hip, swept up past the shoulder, laid up off the fingers. */
+  _layBallLocal(t, out) {
+    const ly = this.lay, h = ly.hand;
+    const sh = h > 0 ? this.shL : this.shR;
+    const pre = (tt, o) => {
+      const a = smoothstep(ly.ts - 0.03, ly.Tg + 0.03, tt), b = smoothstep(ly.Tg - 0.05, ly.Tg + 0.20, tt);
+      o.set(h * 0.2, 1.06 - (this.crouch - 0.12) * 0.7, 0.21);
+      o.lerp(_p1.set(h * 0.22, 1.36, 0.29), a);
+      o.lerp(_p1.set(sh.x - h * 0.02, sh.y + 0.69, sh.z + 0.2), b);
+      return o;
+    };
+    if (ly.strokeAt === null || t < ly.strokeAt) return pre(t, out);
+    const s = saturate((t - ly.strokeAt) / LAY.stroke);
+    pre(ly.strokeAt, out);
+    _p2.set(sh.x - h * 0.03, sh.y + 0.76, sh.z + 0.27);
+    return out.lerp(_p2, Math.pow(s, 1.5));
+  }
+
   // -------------------------------------------------------- loose ball ---
   _onBallHit(type, speed, hoop) {
     const f = this.free;
@@ -470,8 +591,8 @@ export class Player {
     if (f.catchable && f.passCd <= 0 && (f.floor >= 2 || f.since > 2.6 || out)) this._passBack();
 
     // gather it in when it is within reach
-    const sh = this.shot;
-    if (f.catchable && !(sh && sh.t < SHOT.land + 0.12)) {
+    const sh = this.shot, ly = this.lay;
+    if (f.catchable && !(sh && sh.t < SHOT.land + 0.12) && !(ly && ly.t < ly.Tl + 0.12)) {
       const dx = this.ballPos.x - this.pos.x, dz = this.ballPos.z - this.pos.z;
       if (dx * dx + dz * dz < 0.74 * 0.74 && this.ballPos.y < 1.95) this._catch();
     }
@@ -517,7 +638,7 @@ export class Player {
 
   /** Where the camera should be looking: the shooter, or the shot. */
   _focus(dt) {
-    const fo = this.focus, f = this.free, sh = this.shot;
+    const fo = this.focus, f = this.free, sh = this.shot || this.lay;
     let tx = this.pos.x, tz = this.pos.z, spread = 0, want = 0;
     const live = f && f.shot && (!f.resolved || f.since < 1.1);
     if ((sh && !sh.released) || live) {
@@ -555,13 +676,36 @@ export class Player {
       vel.set(hp.dir.x * v + hp.res.x, 0, hp.dir.z * v + hp.res.z);
       target.copy(vel);
     }
+    const ly = this.lay, scripted = !!ly && ly.t < ly.Tl;
+    if (scripted) {
+      if (ly.t < ly.Tg) {
+        // the last strides: run onto the takeoff spot, arriving on time and at takeoff speed
+        const rx = ly.PT.x - this.pos.x, rz = ly.PT.z - this.pos.z;
+        const along = rx * ly.dir.x + rz * ly.dir.z;
+        const off = rx * -ly.dir.z + rz * ly.dir.x;
+        const rem = Math.max(ly.Tg - ly.t + dt, dt);
+        const v = clamp(2 * along / rem - ly.vT, 0.5 * ly.vT, Math.max(ly.v0, ly.vT) * 1.2);
+        const lat = clamp(off / 0.12, -3, 3);
+        target.set(ly.dir.x * v - ly.dir.z * lat, 0, ly.dir.z * v + ly.dir.x * lat);
+        vel.lerp(target, 1 - Math.exp(-dt / 0.04));
+      } else {
+        if (!ly.airborne) {
+          ly.airborne = true;
+          const ax = ly.RB.x - this.pos.x, az = ly.RB.z - this.pos.z, al = Math.hypot(ax, az);
+          if (al > 0.2 && (ax * ly.dir.x + az * ly.dir.z) / al > 0.8) { ly.airDir.x = ax / al; ly.airDir.z = az / al; }
+          this.events.push({ type: 'hop', kind: 'layup', strength: 0.7 });
+        }
+        vel.set(ly.airDir.x * ly.vAir, 0, ly.airDir.z * ly.vAir);
+      }
+      target.copy(vel);
+    }
     const sp0 = vel.length();
     const dv = _c.subVectors(target, vel);
     // explosive first step that tapers toward top speed; hard brakes; sharp but not instant cuts
     const accel = lerp(17, 6.5, saturate(sp0 / SPEED.sprint));
     const brake = locked ? 26 : mag > 0.06 ? 18 : 15;
     const cut = lerp(15, 12.5, saturate(sp0 / SPEED.sprint));
-    if (hp) { /* velocity already set */ } else if (sp0 < 0.35) {
+    if (hp || scripted) { /* velocity already set */ } else if (sp0 < 0.35) {
       const l = dv.length();
       if (l > 1e-6) vel.addScaledVector(dv, Math.min(1, accel * dt / l));
     } else {
@@ -573,7 +717,7 @@ export class Player {
       vel.addScaledVector(vh, stepLong);
       if (latLen > 1e-6) vel.addScaledVector(lat, Math.min(1, cut * dt / latLen));
     }
-    if (!hp && mag <= 0.06 && vel.lengthSq() < 0.0025) vel.set(0, 0, 0);
+    if (!hp && !scripted && mag <= 0.06 && vel.lengthSq() < 0.0025) vel.set(0, 0, 0);
 
     // integrate + collide
     const p = this.pos;
@@ -603,6 +747,10 @@ export class Player {
       const h = HOOPS[this.shot.hoop];
       targetHeading = Math.atan2(h.cx - p.x, h.cz - p.z) + 0.16;
       omega = 15;
+    } else if (scripted) {
+      const dr = ly.airborne ? ly.airDir : ly.dir;
+      targetHeading = Math.atan2(dr.x, dr.z);
+      omega = 14;
     } else if (hp) {
       targetHeading = hp.heading;       // eyes stay on the defender
     } else if (mag > 0.1) targetHeading = Math.atan2(wish.x, wish.z);
@@ -663,9 +811,20 @@ export class Player {
       gRate = c + clamp(e / Math.max(left, 0.03), -0.7 * c, 1.2 * c);
     }
     if (hp) gRate = 0;
+    const ly = this.lay, lyS = !!ly && ly.t < ly.Tl;
+    if (lyS) {
+      // strides are timed so the takeoff foot lands exactly when the plant starts; then the script has the legs
+      if (ly.gLeft > 1e-6) {
+        gRate = ly.gLeft / Math.max(ly.ts - ly.t + dt, dt);
+        ly.gLeft -= gRate * dt;
+        if (ly.gLeft < 1e-6) ly.gLeft = 0;
+      } else gRate = 0;
+      // a stretched stride is a longer float between steps, not a longer push on the floor
+      if (gRate > 0 && gRate < this.cadence) this.duty *= Math.max(gRate / this.cadence, 0.5);
+    }
     this.gaitRate = Math.max(gRate, 0.4 * this.cadence);
     if (vEff > 0.06) this.gait = frac(this.gait + gRate * dt);
-    if (this.travel > 0.25 && !hp) {
+    if (this.travel > 0.25 && !hp && !(lyS && ly.planted)) {
       if (this.gait < prevGait) this.events.push({ type: 'step', strength: 0.4 + 0.6 * this.runBlend });
       else if (prevGait < 0.5 && this.gait >= 0.5) this.events.push({ type: 'step', strength: 0.4 + 0.6 * this.runBlend });
     }
@@ -674,7 +833,7 @@ export class Player {
     if (this.mode === 'free') return;
     const sync = smoothstep(1.3, 3.0, sp);
     const cv = this.curve;
-    const sh = this.shot;
+    const sh = this.shot || this.lay;
     const gathering = this.mode === 'hands';
     if (!gathering) {
       const period = clamp(lerp(0.66, 1 / this.cadence, sync), 0.47, 0.74);
@@ -710,6 +869,7 @@ export class Player {
       sh.gathered = true;
       sh.gatherT = sh.t;
     }
+    if (gathering && sh.gathered && sh === this.lay) this.hand = sh.hand;
     this.dribble = frac(next);
     cv.sample(this.dribble, this.sample);
     const crossed = rate > 0 && ((prev < cv.pBounce && this.dribble >= cv.pBounce) ||
@@ -766,11 +926,11 @@ export class Player {
       if (mv.phase === 'carry' || mv.phase === 'flight') squash = this._moveBall(dt);
       else if (mv.phase === 'done') { mv.post += dt; if (mv.post > 0.3) this.mv = null; }
     }
-    const sh = this.shot;
+    const sh = this.shot || this.lay;
     if (this.mode === 'hands') {
       // two hands on it: carry it from the dribble up through the shooting pocket
       const k = sh.gathered ? smoothstep(0, 0.14, sh.t - sh.gatherT) : 0;
-      const l = this._shotBallLocal(sh.t, _a);
+      const l = this.shot ? this._shotBallLocal(sh.t, _a) : this._layBallLocal(sh.t, _a);
       const shh = Math.sin(this.heading), chh = Math.cos(this.heading);
       _b.set(this.pos.x + l.x * chh + l.z * shh, l.y + this.jumpY, this.pos.z - l.x * shh + l.z * chh);
       this.ballPos.lerp(_b, k);
@@ -813,6 +973,10 @@ export class Player {
     // how much the shot owns the body
     const shotW = sh ? smoothstep(0, 0.12, st) * (1 - smoothstep(SHOT.end - 0.22, SHOT.end, st)) : 0;
     const bw = this.mode === 'free' ? 0 : 1;        // dribble-driven body motion
+    const ly = this.lay, lt = ly ? ly.t : 0;
+    const layW = ly ? smoothstep(0, 0.1, lt) * (1 - smoothstep(ly.end - 0.2, ly.end, lt)) : 0;
+    const layAir = ly ? smoothstep(ly.ts, ly.Tg + 0.08, lt) * (1 - smoothstep(ly.Tl - 0.1, ly.Tl + 0.1, lt)) : 0;
+    const ownW = Math.max(shotW, layW);
 
     // --- lean: into acceleration, banked into turns
     const basePitch = 0.30 - 0.05 * rb + 0.10 * sb;
@@ -821,6 +985,8 @@ export class Player {
       const sp2 = curve([[0, 0.30], [0.26, 0.36], [0.42, 0.12], [0.6, 0.02], [0.95, 0.05], [1.1, 0.28], [1.36, 0.30]], st);
       pitchT = lerp(pitchT, sp2, shotW);
     }
+    // layup: lean into the last strides, come upright over the plant foot, long in the air
+    if (ly) pitchT = lerp(pitchT, curve([[ly.ts - 0.1, 0.34], [ly.Tg - 0.05, 0.15], [ly.Tg + 0.14, 0.03], [ly.Tl - 0.06, 0.08], [ly.Tl + 0.1, 0.3]], lt), layW);
     // --- dribble moves colour the whole body: sit down into it, shoulders follow the ball
     const mv = this.mv, ms = this.mvS, hp = this.hop, fb = this.footBlend;
     const mvLive = !!mv && (mv.phase === 'carry' || mv.phase === 'flight');
@@ -843,7 +1009,7 @@ export class Player {
       this.handS += (this.hand - this.handS) * damp(9, dt);
       if (fb.t < 1) fb.t = Math.min(1, fb.t + dt / 0.18);
     }
-    const pitch = spring(this.pitchS, pitchT, sh ? 20 : 11, dt) + ms.pitch * (1 - shotW);
+    const pitch = spring(this.pitchS, pitchT, sh || ly ? 20 : 11, dt) + ms.pitch * (1 - ownW);
     const roll = spring(this.rollS, clamp(-this.accLocal.x * 0.02, -0.34, 0.34), 11, dt);
 
     // --- pelvis
@@ -863,6 +1029,7 @@ export class Player {
       hdx = ddx * c0 - ddz * s0; hdz = ddx * s0 + ddz * c0;
     } else if (fb.t < 1) drop = lerp(0.16, drop, smoothstep(0, 1, fb.t));
     if (sh) drop = lerp(drop, this._crouchAt(st), shotW);
+    if (ly) drop = lerp(drop, this._layCrouch(lt), layW);
     this.crouch = drop;
     const hipY = this.hipRestY - drop;
     const gaitYaw = -lerp(0.07, 0.15, rb) * Math.cos(TAU * g) * tv;
@@ -873,9 +1040,9 @@ export class Player {
     pelvis.A.copy(qz(roll * 0.45 + gaitRoll, _q1)).multiply(qx(pitch * 0.34, _q2)).multiply(qy(gaitYaw, _q3));
 
     // --- spine: counter-rotate the shoulders against the hips
-    const dribTwist = 0.05 * this.handS * Math.sin(TAU * (this.dribble - cv.pRelease * 0.5)) * (1 - 0.5 * rb) * bw * (1 - shotW)
-      + ms.yaw * (1 - shotW);
-    const mroll = ms.roll * 0.5;
+    const dribTwist = 0.05 * this.handS * Math.sin(TAU * (this.dribble - cv.pRelease * 0.5)) * (1 - 0.5 * rb) * bw * (1 - ownW)
+      + ms.yaw * (1 - ownW) + (ly ? -ly.hand * 0.2 * layAir : 0);        // shooting shoulder comes through
+    const mroll = ms.roll * 0.5 + (ly ? ly.hand * 0.13 * layAir : 0);    // and lifts toward the rim
     rig.setRel('spine', _q4.copy(qx(pitch * 0.36, _q1)).multiply(qy(-gaitYaw * 1.1 + dribTwist * 0.5, _q2)).multiply(qz(roll * 0.25 - gaitRoll * 0.8 + mroll, _q3)));
     rig.setRel('chest', _q4.copy(qx(pitch * 0.30, _q1)).multiply(qy(-gaitYaw * 1.15 + dribTwist * 0.5, _q2)).multiply(qz(roll * 0.22 - gaitRoll * 0.5 + mroll, _q3)));
     const chest = rig.get('chest');
@@ -889,6 +1056,7 @@ export class Player {
     // --- head stays level; looks into the turn, at the rim, or after the ball
     let look = 0, lookUp = 0;
     if (sh && st < SHOT.land) { look = -0.16; lookUp = 0.2 * shotW; }
+    else if (ly && lt < ly.Tl) { look = 0; lookUp = 0.3 * layW; }
     else if (this.mode === 'free') {
       look = clamp(angleDelta(this.heading, Math.atan2(dx, dz)), -1.1, 1.1) * 0.8;
       lookUp = clamp(Math.atan2(by - 1.75, Math.max(bDist, 0.3)), -0.5, 0.9) * 0.5;
@@ -1008,6 +1176,48 @@ export class Player {
       shotQL = basisQuat(fL, nL, _q4).multiply(this.invHand.L);
     }
 
+    // layup: the ball rides up on the shooting hand, the other hand lets go on the way and guards
+    if (ly) {
+      const h = ly.hand, isL = h > 0, relT = ly.released ? ly.relT : 1e9;
+      const shS = isL ? shoulderL : shoulderR, shO = isL ? shoulderR : shoulderL;
+      const tS = isL ? tL : tR, pS = isL ? poleL : poleR, tO = isL ? tR : tL, pO = isL ? poleR : poleL;
+      const held = Math.min(lt, ly.strokeAt === null ? lt : ly.strokeAt);
+      const up = smoothstep(ly.ts, ly.Tg + 0.2, held);
+      const stroke = ly.strokeAt === null ? 0 : saturate((lt - ly.strokeAt) / LAY.stroke);
+      let psi = lerp(100, 136, up);
+      psi = lerp(psi, 84, stroke);
+      if (ly.released) psi = lerp(84, 8, smoothstep(0, 0.16, lt - relT));
+      psi *= DEG;
+      const kf = lerp(0.088, 0.14, stroke);
+      const f = _f.set(0, Math.sin(psi), Math.cos(psi));
+      const n = _n.set(-h * lerp(0.5, 0.06, up), Math.sin(psi - Math.PI / 2), Math.cos(psi - Math.PI / 2)).normalize();
+      const wrist = _w;
+      if (!ly.released) {
+        wrist.set(bx, by, bz).addScaledVector(n, -(BALL_R + 0.03)).addScaledVector(f, -kf);
+        ly.relWrist.subVectors(wrist, shS);
+      } else {
+        wrist.copy(ly.relWrist).add(shS);
+        wrist.y += 0.03 * smoothstep(0, 0.12, lt - relT);
+      }
+      const outAt = relT + 0.2;
+      const wS = smoothstep(0.02, 0.17, lt) * (ly.released ? 1 - smoothstep(outAt, outAt + 0.26, lt) : 1);
+      tS.lerp(wrist, wS);
+      pS.lerp(_c.set(h * lerp(0.6, 0.3, up), lerp(-0.4, -0.35, up), lerp(-0.7, 0.85, up)), wS);
+      const qS = basisQuat(f, n, _q6).multiply(this.invHand[isL ? 'L' : 'R']);
+
+      const guard = smoothstep(ly.Tg - 0.06, ly.Tg + 0.16, lt) * (1 - smoothstep(ly.Tl - 0.05, ly.Tl + 0.2, lt));
+      tO.lerp(_e.set(-h * 0.1, -0.16, 0.3).add(shO), guard);
+      pO.lerp(_c.set(-h * 0.55, -0.7, -0.3), guard);
+      const nO = _n.set(h * 0.9, 0.2, -0.3).normalize();
+      const fO = _f.set(h * 0.1, 0.5, 0.86).normalize();
+      const wristO = _w.set(bx, by, bz).addScaledVector(nO, -(BALL_R + 0.03)).addScaledVector(fO, -0.088);
+      const wO = ly.released ? 0 : smoothstep(0.04, 0.2, lt) * (1 - smoothstep(ly.Tg - 0.02, ly.Tg + 0.15, lt));
+      tO.lerp(wristO, wO);
+      pO.lerp(_c.set(-h * 0.6, -0.6, -0.2), wO);
+      const qO = basisQuat(fO, nO, _q4).multiply(this.invHand[isL ? 'R' : 'L']);
+      if (isL) { wL = wS; shotQL = qS; wR = wO; shotQR = qO; } else { wR = wS; shotQR = qS; wL = wO; shotQL = qO; }
+    }
+
     rig.solveLimb('armR', tR, poleR);
     const hr = rig.get('hand_R').A.copy(rig.get('forearm_R').A).multiply(qx(-0.25, _q1));
     hr.slerp(this.hbQ.R, this.hb.R.w);
@@ -1040,6 +1250,35 @@ export class Player {
       hop = 0.04 * Math.sin(Math.PI * k);
       shotHeel = st < SHOT.takeoff ? 0.75 * smoothstep(0.31, SHOT.takeoff, st)
         : lerp(0.75, 0.6, smoothstep(SHOT.takeoff, SHOT.takeoff + 0.2, st)) * (1 - smoothstep(SHOT.land - 0.03, SHOT.land + 0.07, st));
+    }
+    // layup footwork: plant the takeoff foot, drive the other knee, hang, land
+    let lyLegs = false;
+    if (ly) {
+      if (!ly.planted && lt >= ly.ts) {
+        ly.planted = true;
+        const zP = clamp(ly.vT * LAY.plant * 1.05 - 0.2, 0.25, 0.62);
+        ly.feet = {};
+        for (const [key, sg] of SIDES) {
+          const fl = this.footLocal[key];
+          const tk = key === ly.foot;
+          const lx = tk ? sg * 0.07 : fl.x, lz = tk ? clamp(fl.z, zP - 0.08, zP + 0.1) : fl.z;
+          ly.feet[key] = {
+            x: fl.x, z: fl.z, y: fl.y,
+            w0: V().set(this.pos.x + fl.x * cosH + fl.z * sinH, 0, this.pos.z - fl.x * sinH + fl.z * cosH),
+            w1: V().set(this.pos.x + lx * cosH + lz * sinH, 0, this.pos.z - lx * sinH + lz * cosH),
+            off: null,
+          };
+        }
+        this.events.push({ type: 'step', strength: 1 });
+      }
+      if (ly.planted && !ly.landed && lt >= ly.Tl) {
+        ly.landed = true;
+        fb.t = 0;
+        for (const [key] of SIDES) { fb[key].x = this.footLocal[key].x; fb[key].z = this.footLocal[key].z; }
+        this.gait = ly.hand < 0 ? 0.56 : 0.06;          // run out of it, shooting-side foot down first
+        this.events.push({ type: 'step', strength: 1 });
+      }
+      lyLegs = ly.planted && !ly.landed;
     }
     for (const [side, sgn, off] of [['L', 1, 0], ['R', -1, 0.5]]) {
       const p = frac(g + off);
@@ -1100,6 +1339,34 @@ export class Player {
           if (!hp.landed[side]) { hp.landed[side] = true; this.events.push({ type: 'step', strength: isLead ? 1 : 0.6 }); }
         }
         fyaw = sgn * 0.14;
+      }
+      if (lyLegs) {
+        const f = ly.feet[side], tk = side === ly.foot;
+        const u = saturate((lt - ly.ts) / LAY.plant), ua = saturate((lt - ly.Tg) / ly.Ta);
+        fyaw = 0;
+        if (tk) {
+          if (lt < ly.Tg) {
+            // heel down out in front, the body rides over it, up onto the toes
+            this._local(_e.copy(f.w0).lerp(f.w1, smoothstep(0, 0.3, u)), _c);
+            fx = _c.x; fz = _c.z;
+            lift = f.y * (1 - smoothstep(0, 0.15, u));
+            fpitch = lerp(-0.16 * (1 - smoothstep(0, 0.3, u)), 0.8, smoothstep(0.6, 1, u));
+          } else {
+            if (!f.off) f.off = { x: this.footLocal[side].x, z: this.footLocal[side].z };
+            const a = smoothstep(0, 0.4, ua), b = smoothstep(0.68, 1, ua);
+            fx = lerp(lerp(f.off.x, sgn * 0.1, a), sgn * 0.15, b);
+            fz = lerp(lerp(f.off.z, -0.13, a), -0.05, b);
+            lift = 0.08 * a * (1 - b);
+            fpitch = lerp(0.8, 0.12, smoothstep(0.7, 1, ua));
+          }
+        } else {
+          // the free knee drives up and through, then reaches for the floor
+          const e = smoothstep(0, 1, (lt - ly.ts) / (LAY.plant + 0.05)), d = smoothstep(0.42, 0.98, ua);
+          fx = lerp(lerp(f.x, sgn * 0.11, e), sgn * 0.14, d);
+          fz = lerp(lerp(f.z, 0.3, e), 0.15, d);
+          lift = lerp(lerp(f.y, 0.4, e), 0, d) + 0.05 * Math.sin(Math.PI * e) * (1 - e);
+          fpitch = lerp(0.55, 0, d);
+        }
       }
       if (fb.t < 1) {
         const k = smoothstep(0, 1, fb.t);
