@@ -79,6 +79,9 @@ export class Input {
       const yBtn = p.buttons[3] && p.buttons[3].pressed;
       if (yBtn && !this._padY) this.pressed.add('KeyC');
       this._padY = yBtn;
+      const aBtn = !!(p.buttons[0] && p.buttons[0].pressed);       // A / cross: pass
+      if (aBtn && !this._padA) { this.pressed.add('KeyI'); this.usedGamepad = true; }
+      this._padA = aBtn;
       break;
     }
     this.raw.x = x; this.raw.y = y;

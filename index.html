@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Cam's College Basketball Game</title>
-<meta name="claude:search" content="Cam's College Basketball Game: a 3D college basketball game with two arenas to play in: Launchpad Arena, the blue and black home of the Orlando Orbiters, and Halley Gymnasium, the Cape City Comets' old brick Northeast gym. A main menu (keyboard, mouse, touch or gamepad) leads to a shootaround, one-on-one against an AI defender who slides, contests and blocks shots, reaches for steals and rebounds misses (a game to 11 by 1s and 2s, or unlimited possessions), a My Player screen to dress your player (shooting sleeve, leg sleeve, tights, three shoe models, headband, each in white, black or blue), an Arenas screen with snapshots, facts and the story of each school and building, the controls list and settings for sound, camera and on-screen hints. You run a player around the court, dribble, use dribble moves, shoot jump shots, layups and dunks, post up with your back to the basket for turnarounds, fadeaways, hook shots and power dunks, from a broadcast or on-court camera. Hold the shot button and release at the top of the jump: a timing meter decides the shot (green always goes in, yellow is a chance, red misses) and the ball plays out with real rim, backboard and net physics.">
+<meta name="claude:search" content="Cam's College Basketball Game: a 3D college basketball game with two arenas to play in: Launchpad Arena, the blue and black home of the Orlando Orbiters, and Halley Gymnasium, the Cape City Comets' old brick Northeast gym. A main menu (keyboard, mouse, touch or gamepad) leads to a shootaround with a teammate to pass to (you take over whoever catches the ball), one-on-one against an AI defender who slides, contests and blocks shots, reaches for steals and rebounds misses (a game to 11 by 1s and 2s, or unlimited possessions), a My Player screen to dress your player (shooting sleeve, leg sleeve, tights, three shoe models, headband, each in white, black or blue), an Arenas screen with snapshots, facts and the story of each school and building, the controls list and settings for sound, camera and on-screen hints. You run a player around the court, dribble, use dribble moves, shoot jump shots, layups and dunks, post up with your back to the basket for turnarounds, fadeaways, hook shots and power dunks, from a broadcast or on-court camera. Hold the shot button and release at the top of the jump: a timing meter decides the shot (green always goes in, yellow is a chance, red misses) and the ball plays out with real rim, backboard and net physics.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Graduate&family=Barlow+Condensed:wght@500;600&display=swap" rel="stylesheet">
 <style>
@@ -193,7 +193,9 @@
   .turbo.on { background: rgba(30, 99, 216, 0.8); }
   .turbo.shoot { bottom: 132px; right: 34px; width: 104px; height: 104px; font-size: 15px; border-color: rgba(242, 244, 248, 0.7); }
   .turbo.post { bottom: 34px; right: 132px; width: 76px; height: 76px; }
+  .turbo.pass { bottom: 126px; right: 152px; width: 76px; height: 76px; }
   .touch .turbo { display: flex; }
+  body:not(.team) .turbo.pass, body:not(.team) .t-only { display: none; }
   .touch.menu-open .turbo { display: none; }
   .touch .keys { display: none; }
   @media (prefers-reduced-motion: reduce) { .menu, .menu.closed, .hud, .keys, .bar i, .meter, .call, .call.on { transition: none; transform: none; } }
@@ -223,6 +225,7 @@
       <span><kbd>Q</kbd><kbd>E</kbd>Side step</span>
       <span><kbd>X</kbd>Step back</span>
       <span><kbd>F</kbd>Post up</span>
+      <span class="t-only"><kbd>I</kbd>Pass to your teammate</span>
       <span><kbd>C</kbd>Camera</span>
       <span><kbd>M</kbd>Sound</span>
       <span><kbd>Esc</kbd>Menu</span>
@@ -237,6 +240,7 @@
       <span><kbd>R stick</kbd>Straight back: behind the back</span>
       <span><kbd>LT</kbd>+<kbd>R stick</kbd>Side step, step back</span>
       <span><kbd>LB</kbd>Hold: post up</span>
+      <span class="t-only"><kbd>A</kbd><kbd>&#10005;</kbd>Pass to your teammate</span>
       <span><kbd>Y</kbd>Camera</span>
       <span><kbd>Start</kbd>Menu</span>
     </div>
@@ -248,6 +252,7 @@
 <div class="turbo" id="turbo">SPRINT</div>
 <div class="turbo shoot" id="shootBtn">SHOOT</div>
 <div class="turbo post" id="postBtn">POST</div>
+<div class="turbo pass" id="passBtn">PASS</div>
 <div class="meter" id="meter"><div class="track" id="meterTrack"><div class="fill" id="meterFill"></div></div><div class="tick" id="meterTick"></div><div class="label" id="meterLabel"></div></div>
 <div class="menu" id="menu" data-screen="loading" role="menu" tabindex="0" aria-label="Game menu">
   <div class="menu-col">
@@ -344,11 +349,13 @@
           <tr><td>Step back</td><td class="c-kb">X</td><td class="c-gp">LT + right stick back</td></tr>
           <tr><td>Post up</td><td class="c-kb">F near the rim; F again to face up</td><td class="c-gp">Hold LB near the rim</td></tr>
           <tr><td>Post shots</td><td colspan="2">Shoot: turnaround &middot; holding away from the rim: fadeaway &middot; toward it, close: hook &middot; with sprint, closer: two-hand dunk</td></tr>
+          <tr><td>Pass</td><td class="c-kb">I</td><td class="c-gp">A / &#10005;</td></tr>
+          <tr><td>Passing</td><td colspan="2">In a shootaround a teammate waits on the wing &middot; standing: two-hand chest pass &middot; on the run: one-hand push pass &middot; you take over whoever catches it</td></tr>
           <tr><td>Camera</td><td class="c-kb">C</td><td class="c-gp">Y / &#9651;</td></tr>
           <tr><td>Menu</td><td class="c-kb">Esc or P</td><td class="c-gp">Start</td></tr>
         </tbody>
       </table>
-      <p class="touch-note">Touch: drag anywhere to move, with Sprint and Shoot buttons on the right.</p>
+      <p class="touch-note">Touch: drag anywhere to move, with Sprint, Shoot, Post and Pass buttons on the right.</p>
       <div class="items">
         <div class="item" role="menuitem" data-act="back">Back</div>
       </div>

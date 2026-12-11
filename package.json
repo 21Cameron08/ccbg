@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "assets": "python blender/build_ball.py && python blender/build_player.py && python blender/build_player.py --away && python blender/build_arena.py && python blender/build_gym.py"
+    "assets": "python blender/build_ball.py && python blender/build_player.py && python blender/build_player.py --away && python blender/build_player.py --mate && python blender/build_arena.py && python blender/build_gym.py"
   },
   "repository": {
     "type": "git",

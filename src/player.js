@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Rig, basisQuat, qx, qy, qz } from './rig.js';
 import { DribbleCurve, BALL_R } from './dribble.js';
-import { BallSim, HOOPS, RIM_Y, RING_R, predictShot } from './ballphys.js';
+import { BallSim, HOOPS, RIM_Y, RING_R, predictShot, flyStep } from './ballphys.js';
 import { SHOT, shotWindows, judgeRelease, planShot, LAY, LAY_RB, DUNK, layWindows, planLayup, layupApproach } from './shot.js';
 import { MOVE, HOP, solveBounce, bounceY, hopS } from './moves.js';
 import { TAU, clamp, lerp, saturate, smoothstep, frac, angleDelta, damp, curve, spring } from './util.js';
@@ -45,6 +45,21 @@ const DOWN = new THREE.Vector3(0, -1, 0);
 const COM = new THREE.Vector3(0, 1.05, 0);      // roughly the body's centre of mass, model space
 // posting up: back to the basket, inside `range` of the rim. `turn`: how far the hips stay open (rad)
 const POST = { range: 7.4, speed: 2.3, turn: 0.42, hook: 4.4, hookMin: 1.1, dunk: 2.6, dunkMin: 0.7, fadeV: 2.2, Tg: 0.46 };
+
+// passing: `wind` s from the ball being in the hands to it leaving them (two hands, one hand); m/s on the way
+const PASS = { wind: [0.19, 0.14], follow: 0.34, speed: 13.5, long: 16.5, slow: 2.6, chest: 1.2, reach: 0.52 };
+const _fs = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0 };
+/** Launch velocity that carries the ball from p0 to tg in T seconds, through drag and spin. */
+function aimAt(p0, tg, T, w, out) {
+  out.x = (tg.x - p0.x) / T; out.y = (tg.y - p0.y) / T + 4.905 * T; out.z = (tg.z - p0.z) / T;
+  const n = Math.max(4, Math.ceil(T * 120)), h = T / n, s = _fs;
+  for (let it = 0; it < 5; it++) {
+    s.x = p0.x; s.y = p0.y; s.z = p0.z; s.vx = out.x; s.vy = out.y; s.vz = out.z; s.wx = w.x; s.wy = w.y; s.wz = w.z;
+    for (let i = 0; i < n; i++) flyStep(s, h);
+    out.x += (tg.x - s.x) / T; out.y += (tg.y - s.y) / T; out.z += (tg.z - s.z) / T;
+  }
+  return out;
+}
 
 export class Player {
   constructor(model, ball) {
@@ -108,14 +123,18 @@ export class Player {
 
     // --- shooting / loose ball state
     this.sim = new BallSim();
-    this.mode = 'dribble';                // 'dribble' | 'hands' (shot in progress) | 'free'
+    // 'dribble' | 'hands' (shot or pass in progress) | 'free' (his ball, out of his hands) | 'off' (a teammate has it)
+    this.mode = 'dribble';
+    this.mate = null;                     // the other Orbiter on the floor, when there is one
+    this.thr = null;                      // pass in progress
+    this.ready = 0;                       // 0..1: hands up for a pass on its way
     this.shot = null;
     this.lay = null;                      // layup in progress
     this.free = null;
     this.jumpY = 0;
     this.catchT = 1;
     this.catchDur = 0.24;
-    this.catchK = { a: 0, b: 0, t: 1 };   // decaying height offset after a catch
+    this.catchK = { a: 0, b: 0, t: 1, tau: 0.045 };   // decaying height offset after a catch
     // --- ball hand + moves
     this.hand = -1;                       // -1 right, +1 left
     this.handS = -1;                      // smoothed copy: drives the stance
@@ -159,7 +178,7 @@ export class Player {
       // posting up needs the ball on the floor, the rim in range and the player in front of the glass
       const h = HOOPS[this._hoopIdx()];
       const px = h.cx - this.pos.x, pz = h.cz - this.pos.z;
-      this.posting = post && this.mode === 'dribble' && !this.shot && !this.lay && !this.hop
+      this.posting = post && this.mode === 'dribble' && !this.shot && !this.lay && !this.hop && !this.thr
         && px * px + pz * pz < POST.range * POST.range && h.sg * px > -0.4;
     }
     const pressed = shoot && !this._held;
@@ -182,12 +201,14 @@ export class Player {
     }
     const bf = this._buf;
     if (bf) {
-      if (this.time - bf.at > 0.28 || this.mode !== 'dribble' || this.shot || this.lay) this._buf = null;
+      if (this.time - bf.at > (bf.pass ? 0.5 : 0.28) || this.mode !== 'dribble' || this.shot || this.lay) this._buf = null;
       else if (!mvBusy && !this.hop) {
         this._buf = null;
-        if (bf.hop) this._startHop(bf.hop, bf.side); else this._startMove(bf.move);
+        if (bf.pass) this._startPass(bf.pass);
+        else if (bf.hop) this._startHop(bf.hop, bf.side); else this._startMove(bf.move);
       }
     }
+    if (this.thr) this._passClock(dt);
     if (this.shot) this._shotClock(dt, shoot);
     if (this.lay) this._layClock(dt, shoot);
     const sh = this.shot, ly = this.lay;
@@ -226,7 +247,7 @@ export class Player {
 
   /** Has the ball on the floor or in his hands. */
   get hasBall() {
-    return this.mode !== 'free';
+    return this.mode === 'dribble' || this.mode === 'hands';
   }
 
   /** The dribble is knocked away: the ball is loose and anyone's. */
@@ -278,17 +299,18 @@ export class Player {
     this.ball.scale.set(1, 1, 1);
   }
 
-  /** Back to a standing dribble at a spot on the floor, whatever was going on. */
-  reset(x, z, heading = Math.PI / 2) {
+  /** Back to a standing dribble at a spot on the floor, whatever was going on. off: without the ball. */
+  reset(x, z, heading = Math.PI / 2, off = false) {
     this.pos.set(x, 0, z);
     this.vel.set(0, 0, 0);
     this.acc.set(0, 0, 0);
     this.heading = this.headingS.x = heading; this.headingS.v = 0;
     this.speed = 0;
-    this.mv = this.hop = this.shot = this.lay = this.free = this._buf = null;
+    this.mv = this.hop = this.shot = this.lay = this.free = this._buf = this.thr = null;
     this._wantShot = false; this._held = false;
     this.posting = false; this.postW = 0;
-    this.mode = 'dribble';
+    this.ready = 0;
+    this.mode = off ? 'off' : 'dribble';
     this.hand = this.handS = -1;
     this.hb.L.w = 0; this.hb.R.w = 1;
     this.catchT = 1; this.catchK.t = 1;
@@ -297,10 +319,110 @@ export class Player {
     const bp = this.ballPolar;
     bp.rS.x = 0.42; bp.rS.v = 0; bp.aS.x = heading - 0.78; bp.aS.v = 0;
     this.focus.w = 0;
-    this.ball.scale.set(1, 1, 1);
+    if (!off) this.ball.scale.set(1, 1, 1);
     this.group.rotation.set(0, heading, 0);
     for (let i = 0; i < 30; i++) this.update(1 / 60, ZERO, false);
     this.events.length = 0;
+  }
+
+  // -------------------------------------------------------------- passing ---
+  /** Throw it to a teammate: now, or as soon as the ball is back in a hand. */
+  pass(to = this.mate) {
+    if (!to || to === this || to.mode !== 'off' || this.mode !== 'dribble' || this.shot || this.lay || this.thr) return false;
+    this._buf = { pass: to, at: this.time };
+    return true;
+  }
+
+  /** Standing or strolling it is a two-hand chest pass; on the run, a push off the dribble hand. */
+  _startPass(to) {
+    const two = this.speed < PASS.slow;
+    this.thr = {
+      t: 0, to, two, hand: this.hand, wind: PASS.wind[two ? 0 : 1],
+      gathered: this.dribble < this.curve.pRelease, gatherT: 0, released: false, relT: null,
+      dl: { x: 0, z: 1 }, relW: { L: V(), R: V() },
+    };
+    this.mv = null; this._wantShot = false; this.posting = false;
+    this.mode = 'hands';
+    this.events.push({ type: 'passStart' });
+  }
+
+  _passClock(dt) {
+    const th = this.thr;
+    th.t += dt;
+    if (!th.released) {
+      if (!th.gathered && th.t > 0.3) { th.gathered = true; th.gatherT = th.t; }
+      // which way the receiver is, seen from the passer's own chest (kept in front of him)
+      const dx = th.to.pos.x - this.pos.x, dz = th.to.pos.z - this.pos.z;
+      const sh = Math.sin(this.heading), ch = Math.cos(this.heading);
+      let lx = dx * ch - dz * sh, lz = dx * sh + dz * ch;
+      const l = Math.hypot(lx, lz) || 1;
+      lx /= l; lz = Math.max(lz / l, 0.25);
+      const n = Math.hypot(lx, lz);
+      th.dl.x = lx / n; th.dl.z = lz / n;
+      if (th.gathered && th.t - th.gatherT >= th.wind) this._passRelease();
+    } else if (th.t - th.relT > PASS.follow) this.thr = null;
+  }
+
+  /** Ball centre in model space while a pass is being wound up and pushed out. */
+  _passBallLocal(t, out) {
+    const th = this.thr, u = t - th.gatherT, d = th.dl;
+    const push = Math.pow(saturate((u - th.wind * 0.42) / (th.wind * 0.58)), 1.6);
+    if (th.two) out.set(0, 1.17 - this.crouch * 0.5, 0.2);              // pulled in to the chest
+    else out.set(th.hand * 0.23, 1.04 - this.crouch * 0.4, 0.13);       // on the hip, behind the hand
+    const r = th.two ? 0.37 : 0.44;
+    out.x += d.x * r * push; out.y += 0.05 * push; out.z += d.z * r * push;
+    return out;
+  }
+
+  _passRelease() {
+    const th = this.thr, to = th.to, b = this.ballPos;
+    const p0 = { x: b.x, y: Math.max(b.y, BALL_R + 0.05), z: b.z };
+    // at his chest, a little on the passer's side of it, and out in front of where he is going
+    // a short one is on a line; the further it has to go the more it is thrown, and the higher it hangs
+    const time = (dd) => clamp(dd / lerp(PASS.speed, PASS.long, saturate((dd - 8) / 14)), 0.16, 2.4);
+    let T = time(Math.hypot(to.pos.x - p0.x, to.pos.z - p0.z));
+    let tx = to.pos.x + to.vel.x * T, tz = to.pos.z + to.vel.z * T;
+    let dx = tx - p0.x, dz = tz - p0.z, d = Math.hypot(dx, dz) || 1;
+    T = time(d);
+    tx = to.pos.x + to.vel.x * T; tz = to.pos.z + to.vel.z * T;
+    dx = tx - p0.x; dz = tz - p0.z; d = Math.hypot(dx, dz) || 1;
+    const back = Math.min(0.28, d * 0.4);
+    const tg = { x: tx - dx / d * back, y: PASS.chest, z: tz - dz / d * back };
+    const k = 6 / d, w = { x: -dz * k, y: 0, z: dx * k };            // backspin
+    this.sim.launch(p0, aimAt(p0, tg, T, w, { x: 0, y: 0, z: 0 }), w);
+    th.released = true; th.relT = th.t;
+    this.mode = 'free';
+    // nobody else's until it has had time to get there; after that it is a loose ball
+    this.free = { t: 0, shot: false, hoop: this._hoopIdx(), resolved: true, made: false, since: 0, floor: 0, catchable: false, passCd: T + 1.2, loose: true, grace: T + 0.3, pass: true, to, T };
+    this.ball.scale.set(1, 1, 1);
+    this.events.push({ type: 'throw', strength: saturate(d / 9) });
+  }
+
+  /** A teammate has it now. */
+  _giveUp() {
+    this.free = null; this._buf = null; this._wantShot = false;
+    this.mode = 'off';
+  }
+
+  /** Without the ball: watch it, and take it if it comes his way. */
+  _offBall(dt) {
+    const m = this.mate;
+    if (!m || m.mode === 'off') return;
+    this.ballPrev.copy(this.ballPos);
+    this.ballPos.copy(m.ballPos);
+    this.ballVel.copy(m.ballVel);
+    const f = m.mode === 'free' ? m.free : null;
+    if (!f || f.away) return;
+    const dx = this.ballPos.x - this.pos.x, dz = this.ballPos.z - this.pos.z, d2 = dx * dx + dz * dz, y = this.ballPos.y;
+    const mine = f.pass && f.to === this && !f.catchable;
+    if (mine ? f.t > 0.04 && d2 < PASS.reach * PASS.reach && y > 0.25 && y < 2.3
+      : f.catchable && d2 < 0.74 * 0.74 && y < 1.95 && !this.airborne) {
+      // the camera's eye comes across with the ball
+      const fo = this.focus, mf = m.focus;
+      fo.x = mf.x; fo.z = mf.z; fo.w = mf.w; fo.spread = mf.spread;
+      m._giveUp();
+      this._catch(mine);
+    }
   }
 
   // --------------------------------------------------------- dribble moves ---
@@ -428,9 +550,9 @@ export class Player {
   }
 
   /** The ball eases from where it was caught onto the dribble's own height curve. */
-  _catchOffset(dy, vy) {
-    const k = this.catchK, lam = 1 / 0.045;
-    k.a = dy; k.b = clamp(vy, -3, 3) + lam * dy; k.t = 0;
+  _catchOffset(dy, vy, tau = 0.045) {
+    const k = this.catchK, lam = 1 / tau;
+    k.a = dy; k.b = clamp(vy, -3, 3) + lam * dy; k.t = 0; k.tau = tau;
   }
 
   _startHop(kind, side) {
@@ -1024,23 +1146,24 @@ export class Player {
     this.events.push({ type: 'pass' });
   }
 
-  _catch() {
+  /** pass: a teammate's pass, taken in both hands at the chest before it goes down on the floor. */
+  _catch(pass = false) {
     const dx = this.ballPos.x - this.pos.x, dz = this.ballPos.z - this.pos.z;
     const bp = this.ballPolar;
     bp.rS.x = clamp(Math.hypot(dx, dz), 0.2, 0.9); bp.rS.v = 0;
     bp.aS.x = Math.atan2(dx, dz); bp.aS.v = 0;
     this.catchT = 0;
-    this.catchDur = 0.24;
+    this.catchDur = pass ? 0.3 : 0.24;
     this.dribble = 0;
     this.curve.sample(0, this.sample);
-    this._catchOffset(this.ballPos.y - this.sample.y, 0);
+    this._catchOffset(this.ballPos.y - this.sample.y, 0, pass ? 0.075 : 0.045);
     // it comes into whichever hand is on that side
     const sh = Math.sin(this.heading), ch = Math.cos(this.heading);
     this.hand = dx * ch - dz * sh >= 0 ? 1 : -1;
     this.mv = null;
     this.mode = 'dribble';
     this.free = null;
-    this.events.push({ type: 'catch' });
+    this.events.push({ type: 'catch', pass });
   }
 
   /** Where the camera should be looking: the shooter, or the shot. */
@@ -1053,6 +1176,12 @@ export class Player {
       want = 1;
       tx = (this.pos.x + h.cx) / 2; tz = (this.pos.z + h.cz) / 2;
       spread = Math.hypot(h.cx - this.pos.x, h.cz - this.pos.z);
+    } else if (f && f.pass && !f.catchable) {
+      // a pass in the air: both ends of it
+      const to = f.to.pos;
+      want = 1;
+      tx = (this.pos.x + to.x) / 2; tz = (this.pos.z + to.z) / 2;
+      spread = Math.hypot(to.x - this.pos.x, to.z - this.pos.z);
     }
     fo.w += (want - fo.w) * damp(want ? 5 : 2.2, dt);
     if (want) { fo.x = tx; fo.z = tz; fo.spread = spread; }
@@ -1192,8 +1321,22 @@ export class Player {
       const h = HOOPS[this._hoopIdx()];
       targetHeading = Math.atan2(p.x - h.cx, p.z - h.cz) - this.handS * POST.turn;
       omega = 13;
+    } else if (this.thr && (!this.thr.released || this.thr.t - this.thr.relT < 0.1)) {
+      // chest to the man he is throwing to; on the run, only as far as the hips can open
+      const to = this.thr.to.pos;
+      targetHeading = Math.atan2(to.x - p.x, to.z - p.z);
+      if (this.speed > PASS.slow) {
+        const run = Math.atan2(vel.x, vel.z);
+        targetHeading = run + clamp(angleDelta(run, targetHeading), -1.2, 1.2);
+      }
+      omega = 17;
     } else if (mag > 0.1) targetHeading = Math.atan2(wish.x, wish.z);
     else if (this.speed > 1.2) targetHeading = Math.atan2(vel.x, vel.z);
+    else if (this.mode === 'off' && this.mate) {
+      // standing without the ball: square to wherever it is
+      targetHeading = Math.atan2(this.mate.ballPos.x - p.x, this.mate.ballPos.z - p.z);
+      omega = 7;
+    }
     const hs = this.headingS;
     spring(hs, hs.x + angleDelta(hs.x, targetHeading), omega, dt);
     hs.v = clamp(hs.v, -13, 13);
@@ -1269,10 +1412,10 @@ export class Player {
     }
 
     // dribble tempo: its own rhythm when standing, one bounce per stride when moving
-    if (this.mode === 'free') return;
+    if (this.mode === 'free' || this.mode === 'off') return;
     const sync = smoothstep(1.3, 3.0, sp);
     const cv = this.curve;
-    const sh = this.shot || this.lay;
+    const sh = this.shot || this.lay || this.thr;
     const gathering = this.mode === 'hands';
     if (!gathering) {
       const pw = this.postW;
@@ -1289,7 +1432,7 @@ export class Player {
     if (gathering) {
       // picking the ball up: hurry the last bounce home, then hold it
       if (sh.gathered) rate = 0;
-      else rate = Math.max(rate, (1 - this.dribble) / Math.max(0.15 - sh.t, 0.02));
+      else rate = Math.max(rate, (1 - this.dribble) / Math.max((sh === this.thr ? 0.1 : 0.15) - sh.t, 0.02));
     } else if (mvLive) rate = 0;                      // the move has the ball
     else if (mv && mv.phase === 'wait') {
       // the ball is on its way down or back up: get it into the hand, then go
@@ -1323,6 +1466,10 @@ export class Player {
   // ------------------------------------------------------------- the ball ---
   _ball(dt) {
     if (this.mode === 'free') { this._freeBall(dt); return; }
+    if (this.mode === 'off') {
+      this._offBall(dt);
+      if (this.mode === 'off') return;        // otherwise he just caught it: it is his from this frame on
+    }
     const rb = this.runBlend, sb = this.sprintBlend;
     // where the dribble lives relative to the body (x: left+, z: forward+)
     let ax = this.hand * (0.30 + 0.01 * rb - 0.04 * sb + 0.04 * this.postW);
@@ -1350,7 +1497,7 @@ export class Player {
     this.ballPos.set(this.pos.x + r * Math.sin(a), this.sample.y - BALL_R * squash, this.pos.z + r * Math.cos(a));
     let spin = 1;
     const ck = this.catchK;
-    if (ck.t < 0.4) {
+    if (ck.t < ck.tau * 9) {
       // a caught ball settles onto the dribble's height
       ck.t += dt;
       this.ballPos.y = Math.max(this.ballPos.y + (ck.a + ck.b * ck.t) * Math.exp(-ck.t / 0.045), BALL_R);
@@ -1366,11 +1513,11 @@ export class Player {
       if (mv.phase === 'carry' || mv.phase === 'flight') squash = this._moveBall(dt);
       else if (mv.phase === 'done') { mv.post += dt; if (mv.post > 0.3) this.mv = null; }
     }
-    const sh = this.shot || this.lay;
+    const sh = this.shot || this.lay || this.thr;
     if (this.mode === 'hands') {
       // two hands on it: carry it from the dribble up through the shooting pocket
-      const k = sh.gathered ? smoothstep(0, 0.14, sh.t - sh.gatherT) : 0;
-      const l = this.shot ? this._shotBallLocal(sh.t, _a) : this._layBallLocal(sh.t, _a);
+      const k = sh.gathered ? smoothstep(0, sh === this.thr ? 0.09 : 0.14, sh.t - sh.gatherT) : 0;
+      const l = this.shot ? this._shotBallLocal(sh.t, _a) : this.lay ? this._layBallLocal(sh.t, _a) : this._passBallLocal(sh.t, _a);
       const shh = Math.sin(this.heading), chh = Math.cos(this.heading);
       _b.set(this.pos.x + l.x * chh + l.z * shh, l.y + this.jumpY, this.pos.z - l.x * shh + l.z * chh);
       this.ballPos.lerp(_b, k);
@@ -1412,7 +1559,9 @@ export class Player {
     const st = sh ? sh.t : 0;
     // how much the shot owns the body
     const shotW = sh ? smoothstep(0, 0.12, st) * (1 - smoothstep(SHOT.end - 0.22, SHOT.end, st)) : 0;
-    const bw = this.mode === 'free' ? 0 : 1;        // dribble-driven body motion
+    const noBall = this.mode === 'free' || this.mode === 'off';
+    const bw = noBall ? 0 : 1;        // dribble-driven body motion
+    const th = this.thr, tu = th && th.gathered ? th.t - th.gatherT : 0;
     const ly = this.lay, lt = ly ? ly.t : 0;
     const layW = ly ? smoothstep(0, 0.1, lt) * (1 - smoothstep(ly.end - 0.2, ly.end, lt)) : 0;
     const layAir = ly ? smoothstep(ly.ts, ly.Tg + 0.08, lt) * (1 - smoothstep(ly.Tl - 0.1, ly.Tl + 0.1, lt)) : 0;
@@ -1434,6 +1583,8 @@ export class Player {
     }
     // layup: lean into the last strides, come upright over the plant foot, long in the air
     if (ly) pitchT = lerp(pitchT, curve([[ly.ts - 0.1, 0.34], [ly.Tg - 0.05, 0.15], [ly.Tg + 0.14, 0.03], [ly.Tl - 0.06, 0.08], [ly.Tl + 0.1, 0.3]], lt), layW);
+    // a pass: the weight goes into it with the arms
+    if (th && th.gathered) pitchT += 0.1 * smoothstep(th.wind * 0.4, th.wind, tu) * (th.released ? 1 - smoothstep(0.1, PASS.follow, th.t - th.relT) : 1);
     // --- dribble moves colour the whole body: sit down into it, shoulders follow the ball
     const mv = this.mv, ms = this.mvS, hp = this.hop, fb = this.footBlend;
     const mvLive = !!mv && (mv.phase === 'carry' || mv.phase === 'flight');
@@ -1511,7 +1662,8 @@ export class Player {
     let look = 0, lookUp = 0;
     if (sh && st < SHOT.land) { look = sh.hook ? -sh.hook * 1.05 : -0.16; lookUp = 0.2 * shotW; }
     else if (ly && lt < ly.Tl) { look = 0; lookUp = 0.3 * layW; }
-    else if (this.mode === 'free') {
+    else if (th) look = clamp(angleDelta(this.heading, Math.atan2(th.to.pos.x - this.pos.x, th.to.pos.z - this.pos.z)), -1.1, 1.1) * 0.85;
+    else if (noBall) {
       look = clamp(angleDelta(this.heading, Math.atan2(dx, dz)), -1.1, 1.1) * 0.8;
       lookUp = clamp(Math.atan2(by - 1.75, Math.max(bDist, 0.3)), -0.5, 0.9) * 0.5;
     } else if (this.posting) look = -this.handS * 0.95;          // over the shoulder at the rim
@@ -1531,7 +1683,8 @@ export class Player {
 
     // --- arms, three behaviours blended: free swing, a hand on the ball, shooting
     let reach = 0;
-    if (this.mode === 'free' && this.free.catchable && !(ly && lt < ly.Tl)) reach = smoothstep(1.7, 0.75, bDist) * (by < 2.1 ? 0.85 : 0);
+    const lf = this.mode === 'free' ? this.free : this.mode === 'off' && this.mate ? this.mate.free : null;      // the ball, if it is out of everyone's hands
+    if (lf && lf.catchable && !lf.away && !(ly && lt < ly.Tl)) reach = smoothstep(1.7, 0.75, bDist) * (by < 2.1 ? 0.85 : 0);
     const tR = _p1, poleR = _p2, tL = _p3, poleL = _d;
     this._swing(-1, shoulderR, pelvis.A, tR, poleR);
     this._swing(1, shoulderL, pelvis.A, tL, poleL);
@@ -1548,7 +1701,7 @@ export class Player {
     const ballTop = by + BALL_R;
     const fp = cv.flightProgress(this.dribble);
     const hover = cv.h + BALL_R - (0.10 + 0.05 * rb) * Math.sin(Math.PI * Math.pow(fp, 0.75));
-    const py = (this.mode === 'free' || mvLive ? ballTop : Math.max(ballTop, hover)) + 0.014;
+    const py = (noBall || mvLive ? ballTop : Math.max(ballTop, hover)) + 0.014;
     if (dt > 0) {
       this.palmVy += ((py - this.palmPrevY) / dt - this.palmVy) * damp(26, dt);
       this.palmPrevY = py;
@@ -1581,7 +1734,7 @@ export class Player {
         if (mv.phase === 'carry') wT = 0.4 * smoothstep(0, mv.carry, mv.t);
         else { wT = 1; rate = 26; }
       } else if (s === this.hand) {
-        wT = this.mode === 'free' ? reach : 1;
+        wT = noBall ? reach : 1;
         top = true;
         fT.set(-s * 0.24, -Math.sin(alpha), Math.cos(alpha));
         snap = 40;
@@ -1599,6 +1752,64 @@ export class Player {
 
     // shooting hand: under and behind the ball, wrist cocked, then snapped through
     let wR = 0, wL = 0, shotQR = null, shotQL = null;
+
+    // without the ball and standing: the arms come down out of the dribbler's guard
+    if (this.mode === 'off') {
+      const w = 0.9 * (1 - tv) * (1 - reach);
+      tL.lerp(_e.set(0.09, -0.57, 0.09).applyQuaternion(pelvis.A).add(shoulderL), w);
+      tR.lerp(_e.set(-0.09, -0.57, 0.09).applyQuaternion(pelvis.A).add(shoulderR), w);
+    }
+
+    // a pass on its way to him: both hands come up as a target, then close on the ball
+    {
+      const mt = this.mate, mf = mt && mt.mode === 'free' ? mt.free : null;
+      const coming = this.mode === 'off' && !!mt && ((mt.thr && !mt.thr.released && mt.thr.to === this) || (!!mf && mf.pass && mf.to === this && !mf.catchable));
+      this.ready += ((coming ? 1 : 0) - this.ready) * damp(coming ? 18 : 9, dt);
+      if (this.ready > 0.004) {
+        const rw = this.ready, near = smoothstep(1.5, 0.6, bDist) * (by > 0.5 && by < 2.2 ? 1 : 0);
+        for (const [key, s] of SIDES) {
+          const isL = s > 0, shS = isL ? shoulderL : shoulderR;
+          const f = _f.set(-s * 0.1, 0.78, 0.62).normalize();
+          const n = _n.set(-s * 0.74, 0.05, 0.67).normalize();
+          const wrist = _w.set(bx, by, bz).addScaledVector(n, -(BALL_R + 0.02)).addScaledVector(f, -0.088);
+          _e.set(-s * 0.04, -0.17, 0.4).add(shS).lerp(wrist, near);
+          (isL ? tL : tR).lerp(_e, rw);
+          (isL ? poleL : poleR).lerp(_c.set(s * 0.7, -0.68, -0.2), rw);
+          const q = basisQuat(f, n, isL ? _q4 : _q6).multiply(this.invHand[key]);
+          if (isL) { wL = rw; shotQL = q; } else { wR = rw; shotQR = q; }
+        }
+      }
+    }
+
+    // passing: hands behind the ball, pushed out along the line to the receiver, thumbs turned down after it
+    if (th && th.gathered) {
+      const rel = th.released ? th.t - th.relT : 0, d = th.dl;
+      const w = smoothstep(0, 0.07, tu) * (th.released ? 1 - smoothstep(0.12, PASS.follow, rel) : 1);
+      const push = th.released ? 1 : smoothstep(th.wind * 0.35, th.wind, tu);
+      let psi = lerp(62, 18, push);
+      if (th.released) psi = lerp(18, -28, smoothstep(0, 0.1, rel));
+      psi *= DEG;
+      const wrap = th.two ? lerp(0.86, 0.42, push) : lerp(0.5, 0.12, push), back = Math.sqrt(1 - wrap * wrap);
+      for (const [key, s] of SIDES) {
+        if (!th.two && s !== th.hand) continue;
+        const isL = s > 0, shS = isL ? shoulderL : shoulderR;
+        const f = _f.set(d.x * Math.cos(psi), Math.sin(psi), d.z * Math.cos(psi));
+        const n = _n.set(-s * d.z * wrap + d.x * back, 0, s * d.x * wrap + d.z * back);
+        const q = basisQuat(f, n, isL ? _q4 : _q6).multiply(this.invHand[key]);
+        const wrist = _w;
+        if (!th.released) {
+          wrist.set(bx, by, bz).addScaledVector(n, -(BALL_R + 0.02)).addScaledVector(f, -0.088);
+          th.relW[key].subVectors(wrist, shS);
+        } else {
+          const ext = 0.09 * smoothstep(0, 0.1, rel);
+          wrist.copy(th.relW[key]).add(shS);
+          wrist.x += d.x * ext; wrist.z += d.z * ext;
+        }
+        (isL ? tL : tR).lerp(wrist, w);
+        (isL ? poleL : poleR).lerp(_c.set(s * 0.82, -0.5, -0.28), w);
+        if (isL) { wL = w; shotQL = q; } else { wR = w; shotQR = q; }
+      }
+    }
     if (sh && !sh.hook) {
       const relT = sh.released ? sh.relT : 1e9;
       const lift = smoothstep(SHOT.gather - 0.05, SHOT.set, Math.min(st, sh.strokeAt === null ? st : sh.strokeAt));

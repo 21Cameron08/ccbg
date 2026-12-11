@@ -23,6 +23,8 @@ from lib import Loft, MeshBuilder
 
 # ------------------------------------------------------------------ look ---
 AWAY = "--away" in sys.argv
+MATE = "--mate" in sys.argv          # the second Orbiter
+ISSUED = AWAY or MATE                # wears the shoes he was given: no wardrobe to pick from
 BLACK = "#0d0e12"
 WHITE = "#f4f5f7"
 if AWAY:
@@ -37,6 +39,17 @@ if AWAY:
     WORD_FRONT, WORD_BACK, NUMBER, LOGO = "COMETS", "CAPE CITY", "21", "C"
     SOCK, SHOE, SHOE_TRIM = WHITE, "#1b1c21", "#b3202c"
     TAG, OUT = "defender", "defender.glb"
+elif MATE:
+    SKIN = "#c99a74"
+    HAIR = "#3b2a1d"
+    BASE = "#1257c9"
+    PANEL = BLACK
+    PIPE = WHITE
+    INK = WHITE
+    INK_EDGE = BLACK
+    WORD_FRONT, WORD_BACK, NUMBER, LOGO = "ORBITERS", "ORLANDO", "3", "O"
+    SOCK, SHOE, SHOE_TRIM = WHITE, "#1b1c21", "#f1f2f4"
+    TAG, OUT = "mate", "mate.glb"
 else:
     SKIN = "#8a583c"
     HAIR = "#17120f"
@@ -651,8 +664,8 @@ def build_body():
     leg_loft().add_to(mb, mat=M_SKIN, cap_start=True, cap_end=True)
     sock_loft().add_to(mb, mat=M_SOCK, cap_end=True)
 
-    if AWAY:
-        add_shoe(mb, "Mid", M_SHOE, M_SOLE, M_SHOE_TRIM)        # the visitor wears what he was issued
+    if ISSUED:
+        add_shoe(mb, "Mid", M_SHOE, M_SOLE, M_SHOE_TRIM)
     shorts_leg_loft().add_to(mb, mat=M_SHORTS, uv_rect=(0, 0.0, 1, 0.5))
     mb.mirror_x(sv, sf)
     shorts_upper_loft().add_to(mb, mat=M_SHORTS, cap_start=True, uv_rect=(0, 0.5, 1, 1.0))
@@ -690,7 +703,7 @@ def build():
     lib.reset_scene()
     body, shoe_mats = build_body()
     parts = [body]
-    if not AWAY:
+    if not ISSUED:
         parts += build_shoes(shoe_mats) + build_wardrobe()
     rig = build_rig()
     for o in parts:

@@ -48,7 +48,7 @@ resize();
 const base = import.meta.env.BASE_URL;
 // models default to files beside the page; a hosted build can remap them in assets/models.json
 const files = {
-  arena: 'assets/arena.glb', gym: 'assets/gym.glb', player: 'assets/player.glb', defender: 'assets/defender.glb', ball: 'assets/ball.glb',
+  arena: 'assets/arena.glb', gym: 'assets/gym.glb', player: 'assets/player.glb', mate: 'assets/mate.glb', defender: 'assets/defender.glb', ball: 'assets/ball.glb',
   seats: 'assets/seats.json', gymSeats: 'assets/gym_seats.json',
 };
 for (const a of ARENAS) a.shots.forEach((k, i) => { files[k] = `assets/arenas/${a.id}-${i + 1}.jpg`; });
@@ -56,7 +56,7 @@ const resolveUrl = (u) => (/^(\/|https?:)/.test(u) ? u : base + u);
 const progress = {};
 function setProgress() {
   const vals = Object.values(progress);
-  const p = vals.length ? vals.reduce((a, b) => a + b, 0) / 4 : 0;        // four models open the game
+  const p = vals.length ? vals.reduce((a, b) => a + b, 0) / 5 : 0;        // five models open the game
   $('bar').firstElementChild.style.width = `${Math.round(p * 100)}%`;
 }
 const loader = new GLTFLoader();
@@ -66,10 +66,12 @@ const load = (key) => new Promise((resolve, reject) => {
   }, reject);
 });
 
-let player, defender, versus, ball, blobPlayer, blobDef, blobBall, nets = [], ready = false;
+// `player` is whoever the controls drive: they follow the ball between `you` (My Player) and `mate`
+let player, you, mate, defender, versus, ball, blobPlayer, blobMate, blobDef, blobBall, nets = [], ready = false;
 // 'boot' while loading, 'menu' on the main menu (the gym idles behind it), 'play', 'pause'
 let mode = 'boot';
 const HOME = { x: -2.2, z: 1.6 };
+const MATE_SPOT = { x: -8.0, z: -4.4 };         // the far wing, where the teammate waits for the ball
 
 async function boot() {
   try {
@@ -77,8 +79,8 @@ async function boot() {
     Object.assign(files, remap);
   } catch (e) { /* no remap: use the defaults */ }
   if (!ARENAS.some((a) => a.id === settings.arena)) settings.arena = ARENAS[0].id;
-  const [playerGltf, defGltf, ballGltf] = await Promise.all([
-    load('player'), load('defender'), load('ball'), fetchArena(settings.arena),
+  const [playerGltf, defGltf, ballGltf, mateGltf] = await Promise.all([
+    load('player'), load('defender'), load('ball'), load('mate'), fetchArena(settings.arena),
   ]);
 
   ball = ballGltf.scene.children[0];
@@ -87,9 +89,14 @@ async function boot() {
   ball.material.normalScale.set(0.8, 0.8);
   scene.add(ball);
 
-  player = new Player(playerGltf.scene, ball);
+  player = you = new Player(playerGltf.scene, ball);
   player.pos.set(HOME.x, 0, HOME.z);
   scene.add(player.group);
+
+  // the second Orbiter comes out for a shootaround
+  mate = new Player(mateGltf.scene, ball);
+  mate.reset(MATE_SPOT.x, MATE_SPOT.z, Math.PI / 2, true);
+  scene.add(mate.group);
 
   // the visiting defender waits out of sight until a one-on-one starts
   defender = new Defender(defGltf.scene);
@@ -100,10 +107,11 @@ async function boot() {
   versus = new Versus(player, defender);
 
   blobPlayer = makeBlob(1.5);
+  blobMate = makeBlob(1.5);
   blobDef = makeBlob(1.5);
   blobDef.visible = false;
   blobBall = makeBlob(0.5);
-  scene.add(blobPlayer, blobDef, blobBall);
+  scene.add(blobPlayer, blobMate, blobDef, blobBall);
 
   // settle the pose, then open the building
   dress();
@@ -112,6 +120,7 @@ async function boot() {
   defender.group.visible = true;
   renderer.compile(scene, gameCam.camera);
   defender.group.visible = false;
+  setTeam(false);
   gameCam.update(0, player);
   renderer.compile(scene, gameCam.camera);
   ready = true;
@@ -144,7 +153,7 @@ async function useArena(id) {
     if (k !== a.id && o.key.shadow.map) { o.key.shadow.map.dispose(); o.key.shadow.map = null; }
   }
   if (!nets.length) nets = makeNets(scene, v.netSource);
-  if (!v.env) v.env = bakeEnvironment(scene, renderer, [player.group, defender.group, ball, blobPlayer, blobDef, blobBall]);
+  if (!v.env) v.env = bakeEnvironment(scene, renderer, [you.group, mate.group, defender.group, ball, blobPlayer, blobMate, blobDef, blobBall]);
   scene.environment = v.env;
   scene.environmentIntensity = a.look.env;
   renderer.toneMappingExposure = a.look.exposure;
@@ -197,13 +206,27 @@ async function chooseArena(id) {
   paintArenaRows();
   try {
     await useArena(id);
-    player.reset(HOME.x, HOME.z);
+    setTeam(false);
     renderer.compile(scene, gameCam.camera);
   } catch (e) {
     console.error(e);
   }
   arenaBusy = null;
   paintArenaRows();
+}
+
+/**
+ * Everyone to their spots. on: the teammate is on the floor (a shootaround); otherwise it is
+ * just you, with the ball.
+ */
+function setTeam(on) {
+  player = you;
+  you.mate = on ? mate : null;
+  mate.mate = on ? you : null;
+  mate.group.visible = blobMate.visible = on;
+  document.body.classList.toggle('team', on);
+  you.reset(HOME.x, HOME.z);
+  mate.reset(MATE_SPOT.x, MATE_SPOT.z, Math.atan2(HOME.x - MATE_SPOT.x, HOME.z - MATE_SPOT.z), true);
 }
 
 // ---------------------------------------------------------------- menu ---
@@ -235,7 +258,7 @@ function applySetting(name) {
 }
 /** Put the chosen gear on the player, and grey out color rows for pieces he is not wearing. */
 function dress() {
-  applyLook(player.group, settings);
+  applyLook(you.group, settings);
   for (const [name, live] of Object.entries(LOOK_LIVE)) {
     const row = document.querySelector(`.item[data-opt="${name}"]`);
     if (row) row.classList.toggle('na', !live(settings));
@@ -290,6 +313,7 @@ function play(kind) {
   const fresh = mode === 'menu';
   if (fresh) {
     game = kind || 'shoot';
+    setTeam(game === 'shoot');
     if (game === 'shoot') versus.end(); else versus.start(game);
     setScore();
     callEl.classList.remove('on');
@@ -298,6 +322,7 @@ function play(kind) {
   menu.close();
   syncMenu();
   shootArmed = false;               // the button that chose this must be let go before it can shoot
+  passSkip = true;                  // and the same press is not a pass
   if (fresh) { gameCam.snap = true; showHints(); }
   last = performance.now();
   canvas.focus();
@@ -315,7 +340,7 @@ function quit() {
   setScore();
   callEl.classList.remove('on');
   wipeEl.style.opacity = 0;
-  player.reset(HOME.x, HOME.z);
+  setTeam(false);
   postKey = false;
   meter.shot = null;
   meterEl.classList.remove('on');
@@ -374,7 +399,7 @@ $('menuBtn').addEventListener('click', pause);
 document.addEventListener('visibilitychange', () => { if (document.hidden && !TEST) pause(); });
 
 // --------------------------------------------------------------- touch ---
-const stickEl = $('stick'), turboEl = $('turbo'), shootEl = $('shootBtn'), postEl = $('postBtn');
+const stickEl = $('stick'), turboEl = $('turbo'), shootEl = $('shootBtn'), postEl = $('postBtn'), passEl = $('passBtn');
 const touch = { id: null, ox: 0, oy: 0, x: 0, y: 0, sprintId: null, shootId: null };
 const over = (el, e, pad = 16) => {
   const r = el.getBoundingClientRect();
@@ -385,6 +410,7 @@ window.addEventListener('pointerdown', (e) => {
   document.body.classList.add('touch');
   if (mode !== 'play' || e.target.closest('#menuBtn')) return;
   if (over(postEl, e, 8)) postKey = !postKey;
+  else if (player.mate && over(passEl, e, 8)) player.pass();
   else if (over(shootEl, e)) {
     touch.shootId = e.pointerId;
     shootEl.classList.add('on');
@@ -474,6 +500,7 @@ function updateMeter(dt) {
 const wish = { x: 0, z: 0 };
 let last = performance.now();
 let shootArmed = false;
+let passSkip = false;
 let postKey = false;            // keyboard / touch post-up is a toggle; the gamepad's is a hold
 let padHints = false;
 
@@ -486,12 +513,10 @@ function flick(fx, fy, mod) {
 }
 
 const ballVel = { x: 0, y: 0, z: 0 };
+const STILL = { x: 0, z: 0 };
 let ended = false;              // the game just ended: show the final screen after this frame
-function step(dt, mx, my, sprint, shoot, post = false) {
-  wish.x = gameCam.right.x * mx + gameCam.forward.x * my;
-  wish.z = gameCam.right.z * mx + gameCam.forward.z * my;
-  player.update(dt, wish, sprint, shoot, post);
-  for (const ev of player.events) {
+function hear(events) {
+  for (const ev of events) {
     switch (ev.type) {
       case 'bounce': audio.bounce(ev.strength); break;
       case 'step': audio.step(ev.strength); break;
@@ -503,8 +528,27 @@ function step(dt, mx, my, sprint, shoot, post = false) {
       case 'board': audio.board(ev.strength); break;
       case 'pad': audio.pad(ev.strength); break;
       case 'score': audio.swish(ev.clean ? 1 : 0.55); break;
+      case 'catch': if (ev.pass) audio.pad(0.32); break;
       default: break;
     }
+  }
+}
+function step(dt, mx, my, sprint, shoot, post = false) {
+  wish.x = gameCam.right.x * mx + gameCam.forward.x * my;
+  wish.z = gameCam.right.z * mx + gameCam.forward.z * my;
+  // whoever has the ball moves first; his teammate then sees where it went
+  const other = player.mate;
+  player.update(dt, wish, sprint, shoot, post);
+  hear(player.events);
+  if (other) {
+    other.update(dt, STILL, false);
+    hear(other.events);
+    // the controls follow the ball
+    if (player.mode === 'off' && other.mode !== 'off') { player = other; postKey = false; }
+    blobMate.position.set(mate.pos.x, 0.006, mate.pos.z);
+    const ms = 1 + mate.jumpY * 0.5;
+    blobMate.scale.set(ms, ms, 1);
+    blobMate.material.opacity = clamp(1 - mate.jumpY * 0.9, 0.4, 1);
   }
   if (versus.active) {
     versus.update(dt);
@@ -529,10 +573,10 @@ function step(dt, mx, my, sprint, shoot, post = false) {
   const loose = player.mode === 'free' && !(player.free && player.free.away);
   if (loose) { ballVel.x = player.ballVel.x; ballVel.y = player.ballVel.y; ballVel.z = player.ballVel.z; }
   for (const net of nets) net.update(dt, loose ? player.ballPos : null, ballVel);
-  blobPlayer.position.set(player.pos.x, 0.006, player.pos.z);
-  const ps = 1 + player.jumpY * 0.5;
+  blobPlayer.position.set(you.pos.x, 0.006, you.pos.z);
+  const ps = 1 + you.jumpY * 0.5;
   blobPlayer.scale.set(ps, ps, 1);
-  blobPlayer.material.opacity = clamp(1 - player.jumpY * 0.9, 0.4, 1);
+  blobPlayer.material.opacity = clamp(1 - you.jumpY * 0.9, 0.4, 1);
   const bh = player.ballPos.y - BALL_R;
   blobBall.position.set(player.ballPos.x, 0.007, player.ballPos.z);
   const s = 1 + bh * 1.4;
@@ -594,6 +638,8 @@ function tick(dt) {
     if (input.hit('KeyE')) player.hopMove('side', -1);
     if (input.hit('KeyX')) player.hopMove('back');
     if (input.hit('KeyF')) postKey = !postKey;
+    if (input.hit('KeyI') && !passSkip) player.pass();
+    passSkip = false;
     // show the hints for whatever is in the player's hands
     if (input.usedGamepad !== padHints) setDevice(input.usedGamepad);
   }
@@ -632,7 +678,7 @@ boot().then(() => {
     // deterministic stepping hooks for automated checks
     if (!TEST_MENU) { mode = 'play'; menu.close(); gameCam.snap = true; }
     window.__game = {
-      player, defender, versus, gameCam, scene, renderer, THREE, get nets() { return nets; }, ball, flick, MOVE, HOP, tick, input, menu, settings, audio,
+get player() { return player; }, you, mate, setTeam, defender, versus, gameCam, scene, renderer, THREE, get nets() { return nets; }, ball, flick, MOVE, HOP, tick, input, menu, settings, audio,
       get mode() { return mode; },
       get game() { return game; },
       start(kind) { mode = 'menu'; play(kind); },
