@@ -38,7 +38,9 @@ resize();
 
 // ------------------------------------------------------------- loading ---
 const base = import.meta.env.BASE_URL;
+// models default to files beside the page; a hosted build can remap them in assets/models.json
 const files = { arena: 'assets/arena.glb', player: 'assets/player.glb', ball: 'assets/ball.glb' };
+const resolveUrl = (u) => (/^(\/|https?:)/.test(u) ? u : base + u);
 const progress = {};
 function setProgress() {
   const vals = Object.values(progress);
@@ -47,7 +49,7 @@ function setProgress() {
 }
 const loader = new GLTFLoader();
 const load = (key) => new Promise((resolve, reject) => {
-  loader.load(base + files[key], resolve, (e) => {
+  loader.load(resolveUrl(files[key]), resolve, (e) => {
     if (e.total) { progress[key] = e.loaded / e.total; setProgress(); }
   }, reject);
 });
@@ -55,6 +57,10 @@ const load = (key) => new Promise((resolve, reject) => {
 let player, blobPlayer, blobBall, ready = false, started = false;
 
 async function boot() {
+  try {
+    const remap = await fetch(base + 'assets/models.json').then((r) => (r.ok ? r.json() : {}));
+    Object.assign(files, remap);
+  } catch (e) { /* no remap: use the defaults */ }
   const [arena, playerGltf, ballGltf, seats] = await Promise.all([
     load('arena'), load('player'), load('ball'),
     fetch(base + 'assets/seats.json').then((r) => r.json()),
