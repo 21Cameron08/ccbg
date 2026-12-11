@@ -152,7 +152,7 @@ const _mp = new THREE.Vector3(), _mr = new THREE.Vector3();
 const ZONE = { good: 'var(--good)', mid: 'var(--mid)', bad: 'var(--bad)' };
 
 function updateMeter(dt) {
-  const sh = player.shot || player.lay;
+  const sh = player.shot || (player.lay && !player.lay.dunk ? player.lay : null);      // a dunk needs no timing
   if (sh && sh !== meter.shot) {
     // a new shot: paint the release windows for this distance
     meter.shot = sh;
@@ -213,6 +213,8 @@ function step(dt, mx, my, sprint, shoot) {
       case 'step': audio.step(ev.strength); break;
       case 'squeak': audio.squeak(ev.strength); break;
       case 'hop': audio.squeak(ev.strength); break;
+      case 'dunk': audio.rim(1); audio.board(0.7); break;
+      case 'grab': audio.rim(0.5); break;
       case 'rim': audio.rim(ev.strength); break;
       case 'board': audio.board(ev.strength); break;
       case 'pad': audio.pad(ev.strength); break;

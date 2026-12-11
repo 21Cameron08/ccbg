@@ -391,11 +391,22 @@ export function planLayup(p0, hoopIdx, quality, err = 0, rnd = Math.random) {
  * Returns null when the steps don't fit (too close, too far).
  */
 export const LAY_RB = 0.9;           // body is this far from the rim centre when the ball leaves the hand
-export function layupApproach(d, v0, gap, cadence, loose = false) {
-  const tRel = LAY.ideal + LAY.stroke, kA = 0.66;
-  const vHi = clamp(v0 + 0.3, 2.2, 4.6), vLo = loose ? 1.7 : 2.0;
+export const DUNK = {
+  at: 0.46,         // takeoff -> the ball goes through: the top of the jump
+  grab: 0.05,       // ... -> fingers on the rim
+  vz0: 4.6,         // it takes a real leap to get a wrist over the rim
+  rB: 0.45,         // body this far short of the rim centre at the slam
+  recover: 0.34,
+};
+const APPROACH = {
+  layup: { rB: LAY_RB, kA: 0.66, tRel: LAY.ideal + LAY.stroke, vLo: [2.0, 1.7], vHi: (v0) => clamp(v0 + 0.3, 2.2, 4.6), vPref: (v0) => clamp(v0 * 0.8, 2.6, 4.4), vz0: (v0) => 3.15 + 0.35 * saturate((v0 - 2.5) / 4.6) },
+  dunk: { rB: DUNK.rB, kA: 0.78, tRel: DUNK.at, vLo: [3.4, 3.0], vHi: () => 4.7, vPref: () => 4.3, vz0: () => DUNK.vz0 },
+};
+export function layupApproach(d, v0, gap, cadence, loose = false, kind = 'layup') {
+  const A = APPROACH[kind], tRel = A.tRel, kA = A.kA;
+  const vHi = A.vHi(v0), vLo = A.vLo[loose ? 1 : 0];
   const fast = loose ? 2.5 : 1.75, slow = loose ? 0.45 : 0.62;
-  const TgOf = (vT) => (d - LAY_RB - kA * tRel * vT) * 2 / (v0 + vT);
+  const TgOf = (vT) => (d - A.rB - kA * tRel * vT) * 2 / (v0 + vT);
   const lo = Math.max(TgOf(vHi), LAY.plant + 0.02), hi = Math.min(TgOf(vLo), 0.74);
   if (!(hi >= lo)) return null;
   let best = null;
@@ -403,14 +414,13 @@ export function layupApproach(d, v0, gap, cadence, loose = false) {
     // strides can be lengthened or chopped, within reason
     const a = Math.max(lo, LAY.plant + g / (fast * cadence)), b = Math.min(hi, LAY.plant + g / (slow * cadence));
     if (!(b >= a)) continue;
-    const vPref = clamp(v0 * 0.8, 2.6, 4.4);
-    const Tg = clamp(Math.max(TgOf(vPref), LAY.plant + g / (1.25 * cadence)), a, b);
+    const Tg = clamp(Math.max(TgOf(A.vPref(v0)), LAY.plant + g / (1.25 * cadence)), a, b);
     const cost = Math.abs(Math.log((g / Math.max(Tg - LAY.plant, 1e-3)) / cadence)) + (g > 1 ? 0.25 : 0);
     if (!best || cost < best.cost) best = { Tg, gap: g, cost };
   }
   if (!best) return null;
   const Tg = best.Tg;
-  const vT = clamp((d - LAY_RB - v0 * Tg / 2) / (kA * tRel + Tg / 2), vLo, vHi);
-  const vz0 = 3.15 + 0.35 * saturate((v0 - 2.5) / 4.6);
+  const vT = clamp((d - A.rB - v0 * Tg / 2) / (kA * tRel + Tg / 2), vLo, vHi);
+  const vz0 = A.vz0(v0);
   return { Tg, gap: best.gap, vT, vAir: vT * kA, vz0, Ta: 2 * vz0 / G, tRel };
 }
