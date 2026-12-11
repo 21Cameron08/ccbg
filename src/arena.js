@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { Net } from './net.js';
+import { HOOPS } from './ballphys.js';
 
 const SEAT_COLORS = [
   new THREE.Color('#1b55c0'),   // lower bowl: Orbiters blue
@@ -92,7 +94,16 @@ export function setupArena(scene, renderer, arena, seats) {
   fillB.position.set(-16, 14, 18);
   scene.add(fillA, fillB);
 
-  return { nets, key };
+  // hanging nets that react to the ball
+  const source = nets[0] || null;
+  nets.forEach((n) => { n.visible = false; });
+  const cloth = HOOPS.map((h) => {
+    const net = new Net(h.cx, h.cz, source);
+    scene.add(net.mesh);
+    return net;
+  });
+
+  return { nets: cloth, key };
 }
 
 /** Bake the arena into an environment map so the hardwood and ball pick up its glow. */

@@ -6,7 +6,8 @@ import { GameCamera } from './camera.js';
 import { GameAudio } from './audio.js';
 import { setupArena, bakeEnvironment, makeBlob } from './arena.js';
 import { BALL_R } from './dribble.js';
-import { clamp } from './util.js';
+import { SHOT } from './shot.js';
+import { clamp, saturate } from './util.js';
 
 const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
@@ -54,7 +55,7 @@ const load = (key) => new Promise((resolve, reject) => {
   }, reject);
 });
 
-let player, blobPlayer, blobBall, ready = false, started = false;
+let player, blobPlayer, blobBall, nets = [], ready = false, started = false;
 
 async function boot() {
   try {
@@ -65,7 +66,7 @@ async function boot() {
     load('arena'), load('player'), load('ball'),
     fetch(base + 'assets/seats.json').then((r) => r.json()),
   ]);
-  setupArena(scene, renderer, arena, seats);
+  nets = setupArena(scene, renderer, arena, seats).nets;
 
   const ball = ballGltf.scene.children[0];
   ball.castShadow = true;
@@ -87,7 +88,7 @@ async function boot() {
   gameCam.update(0, player);
   renderer.compile(scene, gameCam.camera);
   ready = true;
-  $('status').textContent = 'Movement and dribbling build';
+  $('status').textContent = 'Shootaround';
   $('bar').style.visibility = 'hidden';
   $('go').hidden = false;
   $('gate').classList.add('live');
@@ -106,12 +107,19 @@ $('go').addEventListener('click', start);
 window.addEventListener('keydown', (e) => { if (e.code === 'Enter' || e.code === 'Space') start(); });
 
 // --------------------------------------------------------------- touch ---
-const stickEl = $('stick'), turboEl = $('turbo');
-const touch = { id: null, ox: 0, oy: 0, x: 0, y: 0, sprintId: null };
+const stickEl = $('stick'), turboEl = $('turbo'), shootEl = $('shootBtn');
+const touch = { id: null, ox: 0, oy: 0, x: 0, y: 0, sprintId: null, shootId: null };
+const over = (el, e, pad = 16) => {
+  const r = el.getBoundingClientRect();
+  return e.clientX > r.left - pad && e.clientX < r.right + pad && e.clientY > r.top - pad && e.clientY < r.bottom + pad;
+};
 window.addEventListener('pointerdown', (e) => {
   if (e.pointerType !== 'touch' || !started) return;
   document.body.classList.add('touch');
-  if (e.clientX > window.innerWidth * 0.62 && e.clientY > window.innerHeight * 0.45) {
+  if (over(shootEl, e)) {
+    touch.shootId = e.pointerId;
+    shootEl.classList.add('on');
+  } else if (over(turboEl, e)) {
     touch.sprintId = e.pointerId;
     turboEl.classList.add('on');
   } else if (touch.id === null) {
@@ -132,31 +140,89 @@ window.addEventListener('pointermove', (e) => {
 const endTouch = (e) => {
   if (e.pointerId === touch.id) { touch.id = null; touch.x = touch.y = 0; stickEl.style.display = 'none'; }
   if (e.pointerId === touch.sprintId) { touch.sprintId = null; turboEl.classList.remove('on'); }
+  if (e.pointerId === touch.shootId) { touch.shootId = null; shootEl.classList.remove('on'); }
 };
 window.addEventListener('pointerup', endTouch);
 window.addEventListener('pointercancel', endTouch);
 
+// --------------------------------------------------------- shot meter ---
+const meterEl = $('meter'), meterTrack = $('meterTrack'), meterFill = $('meterFill'), meterTick = $('meterTick'), meterLabel = $('meterLabel');
+const meter = { shot: null, judged: false, hold: 0 };
+const _mp = new THREE.Vector3(), _mr = new THREE.Vector3();
+const ZONE = { good: 'var(--good)', mid: 'var(--mid)', bad: 'var(--bad)' };
+
+function updateMeter(dt) {
+  const sh = player.shot;
+  if (sh && sh !== meter.shot) {
+    // a new shot: paint the release windows for this distance
+    meter.shot = sh;
+    meter.judged = false;
+    const T = SHOT.auto, c = SHOT.ideal / T, g = sh.win.green / T, y = sh.win.yellow / T;
+    const pc = (v) => `${(clamp(v, 0, 1) * 100).toFixed(1)}%`;
+    meterTrack.style.background = `linear-gradient(to top, ${ZONE.bad} ${pc(c - y)}, ${ZONE.mid} ${pc(c - y)} ${pc(c - g)}, ${ZONE.good} ${pc(c - g)} ${pc(c + g)}, ${ZONE.mid} ${pc(c + g)} ${pc(c + y)}, ${ZONE.bad} ${pc(c + y)})`;
+    meterEl.className = 'meter on';
+    meterLabel.textContent = '';
+  }
+  const m = meter.shot;
+  if (!m) return;
+  const f = saturate((m.up === null ? m.t : m.up) / SHOT.auto);
+  meterTick.style.bottom = `${f * 100}%`;
+  meterFill.style.bottom = `${f * 100}%`;
+  if (m.judge && !meter.judged) {
+    meter.judged = true;
+    meter.hold = 1.35;
+    const z = m.judge.zone, early = m.err < 0;
+    meterEl.classList.add(z);
+    meterLabel.textContent = z === 'green' ? 'PERFECT'
+      : z === 'yellow' ? (early ? 'SLIGHTLY EARLY' : 'SLIGHTLY LATE')
+        : (m.judge.sev > 0.6 ? 'VERY ' : '') + (early ? 'EARLY' : 'LATE');
+  }
+  if (meter.judged) {
+    meter.hold -= dt;
+    if (meter.hold <= 0) { meterEl.classList.remove('on'); meter.shot = null; return; }
+  }
+  // ride beside the shooter's right shoulder on screen
+  const cam = gameCam.camera;
+  _mr.setFromMatrixColumn(cam.matrixWorld, 0);
+  _mp.set(player.pos.x, 1.3 + player.jumpY * 0.6, player.pos.z).addScaledVector(_mr, 0.62).project(cam);
+  meterEl.style.transform = `translate(${((_mp.x + 1) / 2 * window.innerWidth).toFixed(1)}px, ${((1 - _mp.y) / 2 * window.innerHeight).toFixed(1)}px)`;
+}
+
 // ----------------------------------------------------------------- loop ---
 const wish = { x: 0, z: 0 };
 let last = performance.now();
+let shootArmed = false;
 
-function step(dt, mx, my, sprint) {
-  const d = gameCam.def;
-  wish.x = d.right.x * mx + d.forward.x * my;
-  wish.z = d.right.z * mx + d.forward.z * my;
-  player.update(dt, wish, sprint);
+const ballVel = { x: 0, y: 0, z: 0 };
+function step(dt, mx, my, sprint, shoot) {
+  wish.x = gameCam.right.x * mx + gameCam.forward.x * my;
+  wish.z = gameCam.right.z * mx + gameCam.forward.z * my;
+  player.update(dt, wish, sprint, shoot);
   for (const ev of player.events) {
-    if (ev.type === 'bounce') audio.bounce(ev.strength);
-    else if (ev.type === 'step') audio.step(ev.strength);
-    else if (ev.type === 'squeak') audio.squeak(ev.strength);
+    switch (ev.type) {
+      case 'bounce': audio.bounce(ev.strength); break;
+      case 'step': audio.step(ev.strength); break;
+      case 'squeak': audio.squeak(ev.strength); break;
+      case 'rim': audio.rim(ev.strength); break;
+      case 'board': audio.board(ev.strength); break;
+      case 'pad': audio.pad(ev.strength); break;
+      case 'score': audio.swish(ev.clean ? 1 : 0.55); break;
+      default: break;
+    }
   }
+  const loose = player.mode === 'free';
+  if (loose) { ballVel.x = player.ballVel.x; ballVel.y = player.ballVel.y; ballVel.z = player.ballVel.z; }
+  for (const net of nets) net.update(dt, loose ? player.ballPos : null, ballVel);
   blobPlayer.position.set(player.pos.x, 0.006, player.pos.z);
+  const ps = 1 + player.jumpY * 0.5;
+  blobPlayer.scale.set(ps, ps, 1);
+  blobPlayer.material.opacity = clamp(1 - player.jumpY * 0.9, 0.4, 1);
   const bh = player.ballPos.y - BALL_R;
   blobBall.position.set(player.ballPos.x, 0.007, player.ballPos.z);
   const s = 1 + bh * 1.4;
   blobBall.scale.set(s, s, 1);
   blobBall.material.opacity = clamp(1 - bh * 0.75, 0.15, 1);
-  gameCam.update(dt, player);
+  gameCam.update(dt, player, Math.hypot(mx, my));
 }
 
 function frame(now) {
@@ -170,12 +236,16 @@ function frame(now) {
     if (input.hit('KeyM')) audio.setMuted(!audio.muted);
     if (input.hit('KeyH')) $('keys').classList.toggle('dim');
   }
-  let mx = input.move.x, my = input.move.y, sprint = input.sprint;
+  let mx = input.move.x, my = input.move.y, sprint = input.sprint, shoot = input.shoot && shootArmed;
   if (touch.id !== null) { mx = touch.x; my = touch.y; }
   if (touch.sprintId !== null) sprint = true;
-  if (!started) { mx = my = 0; sprint = false; }
+  if (touch.shootId !== null) shoot = true;
+  if (!started) { mx = my = 0; sprint = false; shoot = false; }
+  // the key that opens the gym must be let go before it can shoot
+  if (started && !input.shoot) shootArmed = true;
   const n = dt > 1 / 45 ? 2 : 1;
-  for (let i = 0; i < n; i++) step(dt / n, mx, my, sprint);
+  for (let i = 0; i < n; i++) step(dt / n, mx, my, sprint, shoot);
+  updateMeter(dt);
   input.endFrame();
   renderer.render(scene, gameCam.camera);
 }
@@ -186,16 +256,18 @@ boot().then(() => {
     started = true;
     $('gate').classList.add('gone');
     window.__game = {
-      player, gameCam, scene, renderer, THREE,
-      advance(seconds, mx = 0, my = 0, sprint = false, hz = 120) {
+      player, gameCam, scene, renderer, THREE, nets,
+      advance(seconds, mx = 0, my = 0, sprint = false, shoot = false, hz = 120) {
         const n = Math.round(seconds * hz);
-        for (let i = 0; i < n; i++) step(1 / hz, mx, my, sprint);
+        for (let i = 0; i < n; i++) step(1 / hz, mx, my, sprint, shoot);
+        updateMeter(seconds);
         renderer.render(scene, gameCam.camera);
       },
-      sim(seconds, mx = 0, my = 0, sprint = false, hz = 120) {
+      sim(seconds, mx = 0, my = 0, sprint = false, shoot = false, hz = 120) {
         const n = Math.max(1, Math.round(seconds * hz));
-        for (let i = 0; i < n; i++) step(1 / hz, mx, my, sprint);
+        for (let i = 0; i < n; i++) step(1 / hz, mx, my, sprint, shoot);
       },
+      render() { renderer.render(scene, gameCam.camera); },
       view(pos, look, fov = 35) {
         const c = gameCam.camera;
         c.fov = fov; c.updateProjectionMatrix();

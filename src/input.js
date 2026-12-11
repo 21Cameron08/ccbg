@@ -8,6 +8,7 @@ export class Input {
     this.move = { x: 0, y: 0 };      // smoothed: x = screen right, y = screen up
     this.raw = { x: 0, y: 0 };
     this.sprint = false;
+    this.shoot = false;
     this.usedGamepad = false;
     target.addEventListener('keydown', (e) => {
       if (e.repeat) return;
@@ -32,6 +33,7 @@ export class Input {
     if (k.has('KeyW') || k.has('ArrowUp')) y += 1;
     if (k.has('KeyS') || k.has('ArrowDown')) y -= 1;
     let sprint = k.has('ShiftLeft') || k.has('ShiftRight');
+    let shoot = k.has('Space');
     let mag = Math.hypot(x, y);
     if (mag > 1) { x /= mag; y /= mag; }
 
@@ -49,6 +51,7 @@ export class Input {
       }
       const rt = p.buttons[7] ? p.buttons[7].value : 0;
       if (rt > 0.3 || (p.buttons[5] && p.buttons[5].pressed)) sprint = true;
+      if (p.buttons[2] && p.buttons[2].pressed) shoot = true;
       const yBtn = p.buttons[3] && p.buttons[3].pressed;
       if (yBtn && !this._padY) this.pressed.add('KeyC');
       this._padY = yBtn;
@@ -56,6 +59,7 @@ export class Input {
     }
     this.raw.x = x; this.raw.y = y;
     this.sprint = sprint;
+    this.shoot = shoot;
     // short smoothing turns 8-way key taps into continuous stick-like sweeps
     const a = damp(18, dt);
     this.move.x += (x - this.move.x) * a;

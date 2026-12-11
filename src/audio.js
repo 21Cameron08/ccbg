@@ -133,4 +133,87 @@ export class GameAudio {
     o.start(t);
     o.stop(t + dur + 0.02);
   }
+
+  /** Ball on iron: a short clank over the dull ring of the rim. */
+  rim(strength = 0.6) {
+    const c = this.ctx;
+    if (!c) return;
+    const t = c.currentTime;
+    const dur = 0.16 + 0.3 * strength;
+    for (const [f, a] of [[168, 0.5], [437, 0.34], [1130, 0.2], [1790, 0.12], [2890, 0.07]]) {
+      const o = c.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = f * (0.985 + Math.random() * 0.03);
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(a * (0.25 + 0.75 * strength), t + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur * (f < 500 ? 1 : 0.55));
+      o.connect(g).connect(this.master);
+      o.start(t);
+      o.stop(t + dur + 0.05);
+    }
+    this._burst(t, 1500 + 900 * strength, 1.2, 0.16 * strength + 0.05, 0.035);
+  }
+
+  /** Ball on glass: a hollow knock with a little rattle from the frame. */
+  board(strength = 0.6) {
+    const c = this.ctx;
+    if (!c) return;
+    const t = c.currentTime;
+    const o = c.createOscillator();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(150, t);
+    o.frequency.exponentialRampToValueAtTime(82, t + 0.12);
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.35 + 0.5 * strength, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+    o.connect(g).connect(this.master);
+    o.start(t);
+    o.stop(t + 0.25);
+    this._burst(t, 620, 2.5, 0.2 + 0.25 * strength, 0.07);
+    this._burst(t + 0.03, 2400, 3, 0.05 * strength, 0.09);
+  }
+
+  /** Nothing but net. */
+  swish(strength = 0.7) {
+    const c = this.ctx;
+    if (!c) return;
+    const t = c.currentTime;
+    const n = c.createBufferSource();
+    n.buffer = this.noise;
+    const bp = c.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 0.9;
+    bp.frequency.setValueAtTime(5200, t);
+    bp.frequency.exponentialRampToValueAtTime(1500, t + 0.26);
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.3 + 0.3 * strength, t + 0.035);
+    g.gain.exponentialRampToValueAtTime(0.06, t + 0.2);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.38);
+    n.connect(bp).connect(g).connect(this.master);
+    n.start(t, Math.random() * 0.4, 0.42);
+  }
+
+  /** Soft thud for padding. */
+  pad(strength = 0.5) {
+    if (!this.ctx) return;
+    this._burst(this.ctx.currentTime, 260, 0.8, 0.25 * strength + 0.05, 0.09);
+  }
+
+  _burst(t, freq, q, gain, dur) {
+    const c = this.ctx;
+    const n = c.createBufferSource();
+    n.buffer = this.noise;
+    const bp = c.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = freq;
+    bp.Q.value = q;
+    const g = c.createGain();
+    g.gain.setValueAtTime(gain, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    n.connect(bp).connect(g).connect(this.master);
+    n.start(t, Math.random() * 0.5, dur + 0.02);
+  }
 }
