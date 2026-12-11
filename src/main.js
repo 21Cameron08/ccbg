@@ -497,7 +497,7 @@ function step(dt, mx, my, sprint, shoot, post = false) {
       case 'step': audio.step(ev.strength); break;
       case 'squeak': audio.squeak(ev.strength); break;
       case 'hop': audio.squeak(ev.strength); break;
-      case 'dunk': audio.rim(1); audio.board(0.7); break;
+      case 'dunk': audio.rim(1); audio.board(ev.two ? 1 : 0.7); break;
       case 'grab': audio.rim(0.5); break;
       case 'rim': audio.rim(ev.strength); break;
       case 'board': audio.board(ev.strength); break;

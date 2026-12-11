@@ -396,6 +396,7 @@ export const DUNK = {
   grab: 0.05,       // ... -> fingers on the rim
   vz0: 4.6,         // it takes a real leap to get a wrist over the rim
   rB: 0.45,         // body this far short of the rim centre at the slam
+  two: 0.42,        // straighter at the rim than this (sine of the angle off dead centre): both hands
   recover: 0.34,
 };
 const APPROACH = {
