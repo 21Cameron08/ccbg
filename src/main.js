@@ -9,6 +9,7 @@ import { GameAudio } from './audio.js';
 import { Menu } from './menu.js';
 import { setupArena, makeNets, bakeEnvironment, makeBlob } from './arena.js';
 import { ARENAS, arenaById } from './arenas.js';
+import { LOOK_OPTIONS, DEFAULT_LOOK, LOOK_LIVE, applyLook } from './look.js';
 import { setVenue } from './ballphys.js';
 import { BALL_R } from './dribble.js';
 import { MOVE, HOP } from './moves.js';
@@ -105,6 +106,7 @@ async function boot() {
   scene.add(blobPlayer, blobDef, blobBall);
 
   // settle the pose, then open the building
+  dress();
   for (let i = 0; i < 30; i++) player.update(1 / 60, { x: 0, z: 0 }, false);
   await useArena(settings.arena);
   defender.group.visible = true;
@@ -118,7 +120,7 @@ async function boot() {
 }
 
 // -------------------------------------------------------------- arenas ---
-const settings = { sound: 'on', camera: 'broadcast', hints: 'fade', level: 'normal', arena: params.get('arena') || ARENAS[0].id };
+const settings = { sound: 'on', camera: 'broadcast', hints: 'fade', level: 'normal', arena: params.get('arena') || ARENAS[0].id, ...DEFAULT_LOOK };
 const venues = {};              // id -> the built set, once it has been opened
 const pending = {};             // id -> its files on the way
 /** Start (or join) the download of a building's model and seat map. */
@@ -210,6 +212,7 @@ const OPTIONS = {
   camera: Object.fromEntries(Object.entries(CAMERAS).map(([k, c]) => [k, c.label])),
   hints: { fade: 'Fade out', always: 'Always on', off: 'Off' },
   level: { easy: 'Walk-on', normal: 'Starter', hard: 'Star' },
+  ...LOOK_OPTIONS,
 };
 let hintTimer = 0;
 /** Put the control hints back on screen, the way the settings say. */
@@ -228,6 +231,15 @@ function applySetting(name) {
     if (mode === 'pause') { gameCam.snap = true; gameCam.update(0, player); }     // show it behind the pause menu
   } else if (name === 'hints') showHints();
   else if (name === 'level') setLevel(settings.level);
+  else if (name in LOOK_OPTIONS) dress();
+}
+/** Put the chosen gear on the player, and grey out color rows for pieces he is not wearing. */
+function dress() {
+  applyLook(player.group, settings);
+  for (const [name, live] of Object.entries(LOOK_LIVE)) {
+    const row = document.querySelector(`.item[data-opt="${name}"]`);
+    if (row) row.classList.toggle('na', !live(settings));
+  }
 }
 /** Which device is in the player's hands: swaps every key hint on the page. */
 function setDevice(pad) {
@@ -255,10 +267,11 @@ const menu = new Menu($('menu'), {
     else if (name === 'resume') play();
     else if (name === 'pause') pause();
     else if (name === 'quit') quit();
-    else if (name === 'controls' || name === 'settings') menu.show(name, true);
+    else if (name === 'controls' || name === 'settings' || name === 'player') menu.show(name, true);
   },
   focus(screen, item) {
     if (screen === 'arenas') showArena(item.dataset.arena || arenaShown || settings.arena);
+    attract.part = screen === 'player' ? item.dataset.part || 'body' : null;
   },
   device: (kind) => setDevice(kind === 'pad'),
 });
@@ -528,19 +541,40 @@ function step(dt, mx, my, sprint, shoot, post = false) {
   if (mode !== 'menu') gameCam.update(dt, player, Math.hypot(mx, my));
 }
 
-// the main menu's camera: a slow walk around the player, who sits right of the menu column
-const attract = { a: 0.9, right: new THREE.Vector3(), look: new THREE.Vector3() };
+// the main menu's camera: a slow walk around the player, who sits right of the menu column.
+// On the My Player screen it comes in close on whatever the lit row dresses.
+const SHOTS = {
+  menu: { R: 7.6, h: 1.85, y: 1.2 },
+  body: { R: 4.6, h: 1.3, y: 1.0 },
+  arm: { R: 3.3, h: 1.45, y: 1.22 },
+  leg: { R: 3.3, h: 0.8, y: 0.55 },
+  feet: { R: 2.2, h: 0.5, y: 0.16 },
+  head: { R: 2.2, h: 1.75, y: 1.66 },
+};
+const attract = { a: 0.9, R: 7.6, h: 1.85, y: 1.2, t: 0, part: null, right: new THREE.Vector3(), look: new THREE.Vector3() };
 const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 function attractCam(dt) {
-  const cam = gameCam.camera, R = 7.6, fov = 32;
-  if (!calm) attract.a += dt * 0.07;
-  const c = Math.cos(attract.a), sn = Math.sin(attract.a);
+  const cam = gameCam.camera, fov = 32;
+  const shot = SHOTS[attract.part] || SHOTS.menu;
+  const k = 1 - Math.exp(-4.5 * dt);
+  attract.R += (shot.R - attract.R) * k;
+  attract.h += (shot.h - attract.h) * k;
+  attract.y += (shot.y - attract.y) * k;
+  if (attract.part) {
+    // dressing him: stay in front and sway from one side to the other, so every piece comes into view
+    attract.t += dt;
+    const front = Math.PI / 2 - player.heading + (calm ? 0.45 : 0.85 * Math.sin(attract.t * 0.55));
+    let d = (front - attract.a) % (Math.PI * 2);
+    if (d > Math.PI) d -= Math.PI * 2; else if (d < -Math.PI) d += Math.PI * 2;
+    attract.a += d * (1 - Math.exp(-3.5 * dt));
+  } else if (!calm) attract.a += dt * 0.07;
+  const R = attract.R, c = Math.cos(attract.a), sn = Math.sin(attract.a);
   if (cam.fov !== fov) { cam.fov = fov; cam.updateProjectionMatrix(); }
-  cam.position.set(player.pos.x + c * R, 1.85, player.pos.z + sn * R);
+  cam.position.set(player.pos.x + c * R, attract.h, player.pos.z + sn * R);
   // looking past his shoulder pushes him toward the right of a wide screen
   const shift = cam.aspect > 1.15 ? R * Math.tan(fov * Math.PI / 360) * cam.aspect * 0.4 : 0;
   attract.right.set(sn, 0, -c);
-  attract.look.set(player.pos.x, 1.2, player.pos.z).addScaledVector(attract.right, -shift);
+  attract.look.set(player.pos.x, attract.y, player.pos.z).addScaledVector(attract.right, -shift);
   cam.lookAt(attract.look);
 }
 
@@ -602,7 +636,7 @@ boot().then(() => {
       get mode() { return mode; },
       get game() { return game; },
       start(kind) { mode = 'menu'; play(kind); },
-      setLevel, DEF, useArena, ARENAS, venues,
+      setLevel, DEF, useArena, ARENAS, venues, attract, dress,
       advance(seconds, mx = 0, my = 0, sprint = false, shoot = false, hz = 120, post = false) {
         const n = Math.round(seconds * hz);
         for (let i = 0; i < n; i++) step(1 / hz, mx, my, sprint, shoot, post);

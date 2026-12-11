@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Cam's College Basketball Game</title>
-<meta name="claude:search" content="Cam's College Basketball Game: a 3D college basketball game with two arenas to play in: Launchpad Arena, the blue and black home of the Orlando Orbiters, and Halley Gymnasium, the Cape City Comets' old brick Northeast gym. A main menu (keyboard, mouse, touch or gamepad) leads to a shootaround, one-on-one against an AI defender who slides, contests and blocks shots, reaches for steals and rebounds misses (a game to 11 by 1s and 2s, or unlimited possessions), an Arenas screen with snapshots, facts and the story of each school and building, the controls list and settings for sound, camera and on-screen hints. You run a player around the court, dribble, use dribble moves, shoot jump shots, layups and dunks, post up with your back to the basket for turnarounds, fadeaways, hook shots and power dunks, from a broadcast or on-court camera. Hold the shot button and release at the top of the jump: a timing meter decides the shot (green always goes in, yellow is a chance, red misses) and the ball plays out with real rim, backboard and net physics.">
+<meta name="claude:search" content="Cam's College Basketball Game: a 3D college basketball game with two arenas to play in: Launchpad Arena, the blue and black home of the Orlando Orbiters, and Halley Gymnasium, the Cape City Comets' old brick Northeast gym. A main menu (keyboard, mouse, touch or gamepad) leads to a shootaround, one-on-one against an AI defender who slides, contests and blocks shots, reaches for steals and rebounds misses (a game to 11 by 1s and 2s, or unlimited possessions), a My Player screen to dress your player (shooting sleeve, leg sleeve, tights, three shoe models, headband, each in white, black or blue), an Arenas screen with snapshots, facts and the story of each school and building, the controls list and settings for sound, camera and on-screen hints. You run a player around the court, dribble, use dribble moves, shoot jump shots, layups and dunks, post up with your back to the basket for turnarounds, fadeaways, hook shots and power dunks, from a broadcast or on-court camera. Hold the shot button and release at the top of the jump: a timing meter decides the shot (green always goes in, yellow is a chance, red misses) and the ball plays out with real rim, backboard and net physics.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Graduate&family=Barlow+Condensed:wght@500;600&display=swap" rel="stylesheet">
 <style>
@@ -53,6 +53,7 @@
   .menu-col { margin: auto 0; width: min(430px, 100%); padding-bottom: 20px; }
   .menu[data-screen="controls"] .menu-col { width: min(760px, 100%); }
   .menu[data-screen="arenas"] .menu-col { width: min(1160px, 100%); }
+  .menu[data-screen="player"] .menu-col { width: min(500px, 100%); }
   .menu[data-screen="arenas"] { background: linear-gradient(90deg, rgba(7, 9, 13, 0.95) 0%, rgba(7, 9, 13, 0.86) 40%, rgba(7, 9, 13, 0.6) 100%); }
 
   /* arenas: pick a building on the left, read about it on the right */
@@ -104,6 +105,12 @@
   .pick i { font-style: normal; padding: 0 6px; opacity: 0; }
   .item.sel .pick i { opacity: 0.9; }
   .pick b { font-weight: 600; min-width: 5.6em; text-align: center; white-space: nowrap; }
+  .menu[data-screen="player"] .items { max-width: 500px; }
+  .menu[data-screen="player"] .pick b { min-width: 6.8em; }
+  .menu[data-screen="player"] .item { padding-top: 8px; padding-bottom: 6px; }
+  .menu[data-screen="player"] .screen h2 { margin-bottom: 12px; }
+  .item.na:not(.sel) { opacity: 0.45; }
+  .item.na .val { text-decoration: line-through; }
 
   .ctl th:first-child { width: 22%; } .ctl th.c-kb { width: 36%; }
   .ctl { width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 16px; line-height: 1.25; }
@@ -123,7 +130,7 @@
   .prompts .gp, .pad .prompts .kb { display: none; }
   .pad .prompts .gp { display: flex; }
   .menu[data-screen="loading"] .prompts .row, .touch:not(.pad) .prompts .row { visibility: hidden; }
-  .menu:not([data-screen="settings"]) .p-change, .menu[data-screen="main"] .p-back, .menu[data-screen="final"] .p-back { display: none; }
+  .menu:not([data-screen="settings"]):not([data-screen="player"]) .p-change, .menu[data-screen="main"] .p-back, .menu[data-screen="final"] .p-back { display: none; }
   @media (hover: none) and (pointer: coarse) { body:not(.pad) .prompts .row { visibility: hidden; } }
   @media (max-aspect-ratio: 1/1) {
     .menu, .menu.paused { background: linear-gradient(180deg, rgba(7, 9, 13, 0.9) 0%, rgba(7, 9, 13, 0.8) 55%, rgba(7, 9, 13, 0.45) 100%); }
@@ -256,6 +263,7 @@
       <div class="items">
         <div class="item" role="menuitem" data-act="play">Shootaround<small>Get loose</small></div>
         <div class="item" role="menuitem" data-act="versus">1 v 1<small>Beat your man</small></div>
+        <div class="item" role="menuitem" data-act="player">My Player<small>Sleeves, shoes, headband</small></div>
         <div class="item" role="menuitem" data-act="arenas">Arenas<small data-venue="name">Launchpad Arena</small></div>
         <div class="item" role="menuitem" data-act="controls">Controls</div>
         <div class="item" role="menuitem" data-act="settings">Settings</div>
@@ -268,6 +276,22 @@
       <div class="items">
         <div class="item" role="menuitem" data-act="to11">Game to 11<small>1s and 2s</small></div>
         <div class="item" role="menuitem" data-act="free">Unlimited<small>Play until you&rsquo;re done</small></div>
+        <div class="item gap" role="menuitem" data-act="back">Back</div>
+      </div>
+    </div>
+
+    <div class="screen" data-name="player" hidden>
+      <h2>My Player</h2>
+      <div class="items">
+        <div class="item" role="menuitem" data-opt="sleeve" data-part="arm">Shooting sleeve<span class="pick"><i data-dir="-1">&lsaquo;</i><b class="val"></b><i data-dir="1">&rsaquo;</i></span></div>
+        <div class="item" role="menuitem" data-opt="sleeveColor" data-part="arm">Sleeve color<span class="pick"><i data-dir="-1">&lsaquo;</i><b class="val"></b><i data-dir="1">&rsaquo;</i></span></div>
+        <div class="item" role="menuitem" data-opt="legSleeve" data-part="leg">Leg sleeve<span class="pick"><i data-dir="-1">&lsaquo;</i><b class="val"></b><i data-dir="1">&rsaquo;</i></span></div>
+        <div class="item" role="menuitem" data-opt="legSleeveColor" data-part="leg">Leg sleeve color<span class="pick"><i data-dir="-1">&lsaquo;</i><b class="val"></b><i data-dir="1">&rsaquo;</i></span></div>
+        <div class="item" role="menuitem" data-opt="tights" data-part="leg">Tights<span class="pick"><i data-dir="-1">&lsaquo;</i><b class="val"></b><i data-dir="1">&rsaquo;</i></span></div>
+        <div class="item" role="menuitem" data-opt="tightsColor" data-part="leg">Tights color<span class="pick"><i data-dir="-1">&lsaquo;</i><b class="val"></b><i data-dir="1">&rsaquo;</i></span></div>
+        <div class="item" role="menuitem" data-opt="shoes" data-part="feet">Shoes<span class="pick"><i data-dir="-1">&lsaquo;</i><b class="val"></b><i data-dir="1">&rsaquo;</i></span></div>
+        <div class="item" role="menuitem" data-opt="shoeColor" data-part="feet">Shoe color<span class="pick"><i data-dir="-1">&lsaquo;</i><b class="val"></b><i data-dir="1">&rsaquo;</i></span></div>
+        <div class="item" role="menuitem" data-opt="headband" data-part="head">Headband<span class="pick"><i data-dir="-1">&lsaquo;</i><b class="val"></b><i data-dir="1">&rsaquo;</i></span></div>
         <div class="item gap" role="menuitem" data-act="back">Back</div>
       </div>
     </div>

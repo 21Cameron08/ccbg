@@ -5,6 +5,9 @@ Animation is procedural in the game, so only the bind pose is exported.
 
   python blender/build_player.py           the Orlando Orbiters player  -> player.glb
   python blender/build_player.py --away    the visiting Cape City Comets -> defender.glb
+
+The Orbiters player also carries his wardrobe: sleeves, tights, a headband and three
+pairs of shoes, each a separate skinned mesh that the game shows, hides and tints.
 """
 import math
 import os
@@ -110,8 +113,8 @@ def torso_loft():
     return Loft(keys, segs=36, sub=5)
 
 
-def head_loft():
-    K = lambda z, a, bf, bb, cy, p=2.15: dict(c=(0, cy, z), a=a, bf=bf, bb=bb, p=p, w={"head": 1})
+def head_loft(grow=0.0):
+    K = lambda z, a, bf, bb, cy, p=2.15: dict(c=(0, cy, z), a=a + grow, bf=bf + grow, bb=bb + grow, p=p, w={"head": 1})
     keys = [
         K(1.690, 0.026, 0.034, 0.030, -0.040),
         K(1.702, 0.050, 0.066, 0.052, -0.032),
@@ -125,11 +128,11 @@ def head_loft():
     return Loft(keys, segs=36, sub=5)
 
 
-def arm_loft():
+def arm_loft(grow=0.0):
     """Left arm, wrist -> shoulder dome."""
     up = -ARM_DIR
     def K(dist_from_wrist, a, bf, bb, w):
-        return dict(c=tuple(WRIST + up * dist_from_wrist), a=a, bf=bf, bb=bb, w=w)
+        return dict(c=tuple(WRIST + up * dist_from_wrist), a=a + grow, bf=bf + grow, bb=bb + grow, w=w)
     L = FORE + UPPER
     keys = [
         K(-0.012, 0.021, 0.028, 0.028, {"hand_L": 0.6, "forearm_L": 0.4}),
@@ -147,8 +150,8 @@ def arm_loft():
     return Loft(keys, segs=18, sub=4)
 
 
-def leg_loft():
-    K = lambda z, a, bf, bb, w, cy=0.0: dict(c=(HIP[0], cy, z), a=a, bf=bf, bb=bb, w=w)
+def leg_loft(grow=0.0):
+    K = lambda z, a, bf, bb, w, cy=0.0: dict(c=(HIP[0], cy, z), a=a + grow, bf=bf + grow, bb=bb + grow, w=w)
     keys = [
         K(0.075, 0.033, 0.040, 0.040, {"shin_L": 1}),
         K(0.16, 0.036, 0.040, 0.046, {"shin_L": 1}),
@@ -177,20 +180,94 @@ def sock_loft():
     return Loft(keys, segs=20, sub=3)
 
 
-def shoe_loft():
+SHOES = ("Low", "Mid", "High")
+SHOE_TOP = {"Low": 0.106, "Mid": 0.138, "High": 0.188}      # where the collar ends, above the floor
+TOE_LIFT = [0, 0, 0, 0, 0, 0.002, 0.007, 0.015]             # toe spring, heel -> toe
+
+
+def shoe_lofts(kind="Mid"):
+    """Left shoe in three pieces: the sole slab, the upper over the foot, and the collar round the ankle."""
     x = HIP[0]
-    K = lambda y, a, up, cz=0.036, p=2.0: dict(c=(x, y, cz), a=a, bb=up, bf=cz, p=p, pf=5.0)
-    keys = [
-        K(0.084, 0.018, 0.030),
-        K(0.070, 0.037, 0.082),
-        K(0.030, 0.044, 0.112, p=2.4),
-        K(-0.025, 0.047, 0.096, p=2.2),
-        K(-0.085, 0.052, 0.056),
-        K(-0.150, 0.054, 0.034),
-        K(-0.200, 0.047, 0.027),
-        K(-0.229, 0.024, 0.016),
-    ]
-    return Loft(keys, segs=20, sub=4)
+    ys = [0.088, 0.074, 0.030, -0.025, -0.085, -0.150, -0.205, -0.236]
+    # sole: boxy slab, thick under the heel, thin and turned up at the toe
+    half = [0.015, 0.015, 0.015, 0.014, 0.013, 0.012, 0.011, 0.010]
+    wide = [0.022, 0.041, 0.050, 0.052, 0.055, 0.057, 0.049, 0.025]
+    sole = Loft([dict(c=(x, y, h + up), a=a, bf=h, bb=h, p=5.0) for y, a, h, up in zip(ys, wide, half, TOE_LIFT)],
+                segs=24, sub=4)
+    # upper: sits a few millimetres inside the slab's edge, low over the toes, rising to the instep
+    top = [0.062, 0.086, 0.097, 0.094, 0.079, 0.064, 0.055, 0.044]
+    cz = 0.036
+    keys = [dict(c=(x, y - (0.004 if i == 7 else 0), cz + up), a=a - 0.0035, bb=t - cz, bf=cz - 0.012, p=2.3, pf=5.0)
+            for i, (y, a, t, up) in enumerate(zip(ys, wide, top, TOE_LIFT))]
+    keys[0] = dict(c=(x, 0.091, 0.044), a=0.007, bb=0.009, bf=0.009, p=2.0)       # the heel closes to a small round end
+    upper = Loft(keys, segs=24, sub=4)
+    # collar: a padded tube round the ankle that closes onto the sock; the height is the model
+    H = SHOE_TOP[kind]
+    C = lambda z, a, bf, bb: dict(c=(x, 0.004, z), a=a, bf=bf, bb=bb, p=2.1)
+    keys = [C(0.050, 0.040, 0.050, 0.046), C(0.082, 0.044, 0.054, 0.050)]
+    if kind == "High":
+        keys += [C(0.118, 0.0455, 0.053, 0.052), C(0.150, 0.0455, 0.052, 0.052)]
+    keys += [C(H - 0.021, 0.0455, 0.052, 0.052), C(H - 0.008, 0.0475, 0.0535, 0.0545), C(H, 0.035, 0.041, 0.042)]
+    collar = Loft(keys, segs=24, sub=4)
+    return sole, upper, collar
+
+
+def add_shoe(mb, kind, m_shoe, m_sole, m_trim):
+    """One left shoe. Panels follow the mesh rings so every colour break is a clean line; which panels
+    take the trim colour is what tells the models apart at a glance."""
+    sole, upper, collar = shoe_lofts(kind)
+
+    def weight(p, w):
+        k = float(smoothstep(-0.115, -0.155, p[1]))                    # toes bend
+        return {"foot_L": 1 - k, "toe_L": k}
+
+    def collar_weight(p, w):
+        s = float(smoothstep(0.072, 0.120, p[2]))                      # above the ankle it rides with the shin, like the sock
+        return {"foot_L": 1 - s, "shin_L": s}
+
+    def sole_mat(cen, kt):
+        rel = (cen[2] - np.interp(kt, sole.kt, sole.c[:, 2])) / np.interp(kt, sole.kt, sole.bf)
+        if rel < -0.5:
+            return m_sole                                               # outsole
+        return m_trim if kind == "Low" else m_shoe                      # midsole
+
+    def upper_mat(cen, kt):
+        if kind == "Low":
+            return m_trim if kt < 0.6 else m_shoe                       # heel tab
+        if kt < 1.0:
+            return m_trim                                               # heel counter
+        if kind == "Mid" and kt > 5.5:
+            return m_trim                                               # toe cap
+        return m_shoe
+
+    last = collar.kt[-1]
+
+    def collar_mat(cen, kt):
+        if kind == "High" and 2.0 < kt < 3.0:
+            return m_trim                                               # ankle strap
+        if kind == "Mid" and kt > last - 2.0:
+            return m_trim                                               # padded lip
+        return m_shoe
+
+    sole.add_to(mb, cap_start=True, cap_end=True, mat_fn=sole_mat, weight_fn=weight)
+    upper.add_to(mb, cap_start=True, cap_end=True, mat_fn=upper_mat, weight_fn=weight)
+    collar.add_to(mb, mat_fn=collar_mat, weight_fn=collar_weight)
+
+    # laces: flat bars lying across the instep
+    yc, vc = upper.c[::-1, 1], upper.v[::-1]
+    us = np.linspace(-0.088, 0.088, 7)
+    for y in (-0.066, -0.087, -0.108, -0.129):
+        v0, v1 = float(np.interp(y + 0.0036, yc, vc)), float(np.interp(y - 0.0036, yc, vc))
+        rows = []
+        for v, lift in ((v0, -0.001), (v0, 0.0032), (v1, 0.0032), (v1, -0.001)):
+            pts = upper.surface(us, np.full_like(us, v))
+            pts[:, 2] += lift
+            rows.append(pts)
+        verts = np.concatenate(rows)
+        S = len(us)
+        faces = [(r * S + j, r * S + j + 1, (r + 1) * S + j + 1, (r + 1) * S + j) for r in range(3) for j in range(S - 1)]
+        uvs = [[(0, 0), (1, 0), (1, 1), (0, 1)]] * len(faces)
+        mb.add(verts, faces, uvs, m_sole, [weight(q, None) for q in verts])
 
 
 def shorts_upper_loft():
@@ -400,6 +477,96 @@ def paint_shorts():
     return lib.save_pil(img, f"{TAG}_shorts.png")
 
 
+# -------------------------------------------------------------- wardrobe ---
+def shell(mb, base, grown, keep, mat=0, mirror=False, taper=(True, True), rings=None):
+    """A sleeve over part of a limb: the same rings as the body underneath, a few millimetres out,
+    with the same skin weights, so it can never cut through however the limb bends.
+
+    keep(centre) picks the rings; the end rings hug the skin unless taper says otherwise."""
+    S = base.segs
+    idx = rings if rings is not None else [i for i in range(base.n) if keep(base.c[i])]
+    i0, i1 = idx[0], idx[-1]
+    u = np.arange(S) / S
+    verts, wts = [], []
+    for i in range(i0, i1 + 1):
+        pb, pg = base.ring_points(i, u), grown.ring_points(i, u)
+        k = 0.15 if (i == i0 and taper[0]) or (i == i1 and taper[1]) else 1.0
+        for q in pb + (pg - pb) * k:
+            w = dict(base.ring_w[i])
+            if mirror:
+                q = (-q[0], q[1], q[2])
+                w = {(b[:-2] + "_R" if b.endswith("_L") else b): v for b, v in w.items()}
+            verts.append(q)
+            wts.append(w)
+    faces, uvs = [], []
+    n = i1 - i0
+    for r in range(n):
+        for j in range(S):
+            j2 = (j + 1) % S
+            f = (r * S + j, r * S + j2, (r + 1) * S + j2, (r + 1) * S + j)
+            uv = [(j / S, r / n), ((j + 1) / S, r / n), ((j + 1) / S, (r + 1) / n), (j / S, (r + 1) / n)]
+            if mirror:
+                f, uv = f[::-1], uv[::-1]
+            faces.append(f)
+            uvs.append(uv)
+    mb.add(verts, faces, uvs, mat, wts)
+    return idx
+
+
+def build_wardrobe():
+    """Everything he can put on: returns the objects, all skinned to the same bones as the body."""
+    objs = []
+    cloth = lambda name: lib.material(name, "#ffffff", rough=0.82)
+
+    # shooting sleeves: wrist to the top of the biceps
+    arm, arm_fat = arm_loft(), arm_loft(0.0032)
+    up = -ARM_DIR
+    on_arm = lambda c: 0.010 <= float(np.dot(np.asarray(c) - WRIST, up)) <= FORE + 0.215
+    m_arm = cloth("GearArm")
+    for side, mir in (("L", False), ("R", True)):
+        mb = MeshBuilder()
+        shell(mb, arm, arm_fat, on_arm, mirror=mir)
+        objs.append(mb.build(f"Gear_ArmSleeve_{side}", [m_arm]))
+
+    # leg sleeves: mid-calf to mid-thigh, over the knee (and over tights when both are on)
+    leg, leg_fat = leg_loft(), leg_loft(0.0050)
+    m_leg = cloth("GearLegSleeve")
+    for side, mir in (("L", False), ("R", True)):
+        mb = MeshBuilder()
+        shell(mb, leg, leg_fat, lambda c: 0.30 <= c[2] <= 0.70, mirror=mir)
+        objs.append(mb.build(f"Gear_LegSleeve_{side}", [m_leg]))
+
+    # tights in two pieces: thigh to below the knee is the three-quarter cut, add the calf for full length
+    leg_tight = leg_loft(0.0022)
+    m_tights = cloth("GearTights")
+    z = leg.c[:, 2]
+    i_lo, i_cut, i_hi = int(np.argmin(np.abs(z - 0.262))), int(np.argmin(np.abs(z - 0.445))), int(np.argmin(np.abs(z - 0.93)))
+    for name, rings, taper in (("Gear_TightsUpper", list(range(i_cut, i_hi + 1)), (True, False)),
+                               ("Gear_TightsLower", list(range(i_lo, i_cut + 1)), (False, False))):
+        mb = MeshBuilder()
+        for mir in (False, True):
+            shell(mb, leg, leg_tight, None, mirror=mir, taper=taper, rings=rings)
+        objs.append(mb.build(name, [m_tights]))
+
+    # headband across the top of the forehead
+    head, head_fat = head_loft(), head_loft(0.0045)
+    mb = MeshBuilder()
+    shell(mb, head, head_fat, lambda c: 1.842 <= c[2] <= 1.878)
+    objs.append(mb.build("Gear_Headband", [cloth("GearHeadband")]))
+    return objs
+
+
+def build_shoes(mats):
+    objs = []
+    for kind in SHOES:
+        mb = MeshBuilder()
+        sv, sf = mb.mark()
+        add_shoe(mb, kind, 0, 1, 2)
+        mb.mirror_x(sv, sf)
+        objs.append(mb.build(f"Shoes_{kind}", mats))
+    return objs
+
+
 # ------------------------------------------------------------------ mesh ---
 def build_hand(mb):
     """Left hand hanging from the wrist, palm facing the body (-X)."""
@@ -484,21 +651,8 @@ def build_body():
     leg_loft().add_to(mb, mat=M_SKIN, cap_start=True, cap_end=True)
     sock_loft().add_to(mb, mat=M_SOCK, cap_end=True)
 
-    def shoe_mat(cen, kt):
-        if cen[2] < 0.024:
-            return M_SOLE
-        if cen[1] > -0.01 and cen[2] > 0.098:
-            return M_SHOE_TRIM
-        if cen[1] > 0.062 and cen[2] > 0.03:
-            return M_SHOE_TRIM
-        if cen[1] < -0.185:
-            return M_SHOE_TRIM
-        return M_SHOE
-
-    def shoe_w(p, w):
-        k = float(smoothstep(-0.115, -0.155, p[1]))
-        return {"foot_L": 1 - k, "toe_L": k}
-    shoe_loft().add_to(mb, cap_start=True, cap_end=True, mat_fn=shoe_mat, weight_fn=shoe_w)
+    if AWAY:
+        add_shoe(mb, "Mid", M_SHOE, M_SOLE, M_SHOE_TRIM)        # the visitor wears what he was issued
     shorts_leg_loft().add_to(mb, mat=M_SHORTS, uv_rect=(0, 0.0, 1, 0.5))
     mb.mirror_x(sv, sf)
     shorts_upper_loft().add_to(mb, mat=M_SHORTS, cap_start=True, uv_rect=(0, 0.5, 1, 1.0))
@@ -512,7 +666,8 @@ def build_body():
     mats[M_SHOE] = lib.material("Shoe", SHOE, rough=0.45)
     mats[M_SOLE] = lib.material("ShoeSole", BLACK, rough=0.7)
     mats[M_SHOE_TRIM] = lib.material("ShoeTrim", SHOE_TRIM, rough=0.4)
-    return mb.build("PlayerBody", mats)
+    body = mb.build("PlayerBody", mats)
+    return body, [mats[M_SHOE], mats[M_SOLE], mats[M_SHOE_TRIM]]
 
 
 def build_rig():
@@ -533,12 +688,16 @@ def build_rig():
 
 def build():
     lib.reset_scene()
-    body = build_body()
+    body, shoe_mats = build_body()
+    parts = [body]
+    if not AWAY:
+        parts += build_shoes(shoe_mats) + build_wardrobe()
     rig = build_rig()
-    body.parent = rig
-    mod = body.modifiers.new("Armature", "ARMATURE")
-    mod.object = rig
-    print("player verts:", len(body.data.vertices), "faces:", len(body.data.polygons))
+    for o in parts:
+        o.parent = rig
+        mod = o.modifiers.new("Armature", "ARMATURE")
+        mod.object = rig
+    print("player verts:", sum(len(o.data.vertices) for o in parts), "faces:", sum(len(o.data.polygons) for o in parts), "parts:", len(parts))
     return rig, body
 
 
