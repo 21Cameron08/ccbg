@@ -12,7 +12,7 @@ export class GameAudio {
       const AC = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AC();
       this.master = this.ctx.createGain();
-      this.master.gain.value = 0.9;
+      this.master.gain.value = this.muted ? 0 : 0.9;
       // a touch of gym reverb
       this.verb = this.ctx.createConvolver();
       this.verb.buffer = this._impulse(1.6);
@@ -27,6 +27,11 @@ export class GameAudio {
     } catch (e) {
       this.ctx = null;
     }
+  }
+
+  /** A context made outside a user gesture starts suspended: wake it on the next one. */
+  resume() {
+    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
   }
 
   setMuted(m) {

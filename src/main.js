@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Input } from './input.js';
 import { Player } from './player.js';
-import { GameCamera } from './camera.js';
+import { GameCamera, CAMERAS } from './camera.js';
 import { GameAudio } from './audio.js';
+import { Menu } from './menu.js';
 import { setupArena, bakeEnvironment, makeBlob } from './arena.js';
 import { BALL_R } from './dribble.js';
 import { MOVE, HOP } from './moves.js';
@@ -11,6 +12,7 @@ import { clamp, saturate } from './util.js';
 
 const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
+const TEST_MENU = params.get('test') === 'menu';     // keep the menu and the real loop, with the test hooks
 const $ = (id) => document.getElementById(id);
 const canvas = $('game');
 
@@ -55,7 +57,10 @@ const load = (key) => new Promise((resolve, reject) => {
   }, reject);
 });
 
-let player, blobPlayer, blobBall, nets = [], ready = false, started = false;
+let player, blobPlayer, blobBall, nets = [], ready = false;
+// 'boot' while loading, 'menu' on the main menu (the gym idles behind it), 'play', 'pause'
+let mode = 'boot';
+const HOME = { x: -2.2, z: 1.6 };
 
 async function boot() {
   try {
@@ -75,7 +80,7 @@ async function boot() {
   scene.add(ball);
 
   player = new Player(playerGltf.scene, ball);
-  player.pos.set(-2.2, 0, 1.6);
+  player.pos.set(HOME.x, 0, HOME.z);
   scene.add(player.group);
 
   blobPlayer = makeBlob(1.5);
@@ -88,23 +93,103 @@ async function boot() {
   gameCam.update(0, player);
   renderer.compile(scene, gameCam.camera);
   ready = true;
-  $('status').textContent = 'Shootaround';
-  $('bar').style.visibility = 'hidden';
-  $('go').hidden = false;
-  $('gate').classList.add('live');
-  $('go').focus();
+  mode = 'menu';
+  menu.show('main');
 }
 
-function start() {
-  if (started || !ready) return;
-  started = true;
-  audio.start();
-  $('gate').classList.add('gone');
-  canvas.focus();
-  setTimeout(() => $('keys').classList.add('dim'), 9000);
+// ---------------------------------------------------------------- menu ---
+const settings = { sound: 'on', camera: 'broadcast', hints: 'fade' };
+const OPTIONS = {
+  sound: { on: 'On', off: 'Off' },
+  camera: Object.fromEntries(Object.entries(CAMERAS).map(([k, c]) => [k, c.label])),
+  hints: { fade: 'Fade out', always: 'Always on', off: 'Off' },
+};
+let hintTimer = 0;
+/** Put the control hints back on screen, the way the settings say. */
+function showHints(seconds = 9) {
+  const el = $('keys');
+  clearTimeout(hintTimer);
+  el.classList.toggle('off', settings.hints === 'off');
+  el.classList.remove('dim');
+  if (settings.hints === 'fade') hintTimer = setTimeout(() => el.classList.add('dim'), seconds * 1000);
 }
-$('go').addEventListener('click', start);
-window.addEventListener('keydown', (e) => { if (e.code === 'Enter' || e.code === 'Space') start(); });
+function applySetting(name) {
+  if (name === 'sound') audio.setMuted(settings.sound === 'off');
+  else if (name === 'camera') {
+    gameCam.setMode(settings.camera);
+    $('camName').textContent = gameCam.def.label;
+    if (mode === 'pause') { gameCam.snap = true; gameCam.update(0, player); }     // show it behind the pause menu
+  } else if (name === 'hints') showHints();
+}
+/** Which device is in the player's hands: swaps every key hint on the page. */
+function setDevice(pad) {
+  input.usedGamepad = pad;
+  if (pad === padHints) return;
+  padHints = pad;
+  document.body.classList.toggle('pad', pad);
+  if (mode === 'play') showHints(14);
+}
+
+const menu = new Menu($('menu'), {
+  label: (name) => OPTIONS[name][settings[name]],
+  opt(name, dir) {
+    const keys = Object.keys(OPTIONS[name]);
+    settings[name] = keys[(keys.indexOf(settings[name]) + dir + keys.length) % keys.length];
+    applySetting(name);
+  },
+  act(name) {
+    if (name === 'play') play();
+    else if (name === 'resume') play();
+    else if (name === 'pause') pause();
+    else if (name === 'quit') quit();
+    else if (name === 'controls' || name === 'settings') menu.show(name, true);
+  },
+  device: (kind) => setDevice(kind === 'pad'),
+});
+const syncMenu = () => {
+  document.body.classList.toggle('menu-open', menu.open);
+  $('menu').classList.toggle('paused', mode === 'pause');
+};
+
+/** Onto the floor: from the main menu, or back from a pause. */
+function play() {
+  if (!ready || mode === 'play') return;
+  audio.start();
+  const fresh = mode === 'menu';
+  mode = 'play';
+  menu.close();
+  syncMenu();
+  shootArmed = false;               // the button that chose this must be let go before it can shoot
+  if (fresh) { gameCam.snap = true; showHints(); }
+  last = performance.now();
+  canvas.focus();
+}
+function pause() {
+  if (mode !== 'play') return;
+  mode = 'pause';
+  for (const id of ['id', 'sprintId', 'shootId']) if (touch[id] !== null) endTouch({ pointerId: touch[id] });
+  menu.show('pause');
+  syncMenu();
+}
+function quit() {
+  player.reset(HOME.x, HOME.z);
+  meter.shot = null;
+  meterEl.classList.remove('on');
+  mode = 'menu';
+  menu.show('main');
+  syncMenu();
+}
+
+window.addEventListener('keydown', (e) => {
+  audio.resume();
+  if (menu.open) {
+    if (menu.key(e)) e.preventDefault();
+  } else if (mode === 'play' && !e.repeat && (e.code === 'Escape' || e.code === 'KeyP')) pause();
+});
+window.addEventListener('pointerdown', () => audio.resume());
+$('menuBtn').addEventListener('click', pause);
+// leaving the tab mid-play pauses the game
+document.addEventListener('visibilitychange', () => { if (document.hidden && !TEST) pause(); });
 
 // --------------------------------------------------------------- touch ---
 const stickEl = $('stick'), turboEl = $('turbo'), shootEl = $('shootBtn');
@@ -114,8 +199,9 @@ const over = (el, e, pad = 16) => {
   return e.clientX > r.left - pad && e.clientX < r.right + pad && e.clientY > r.top - pad && e.clientY < r.bottom + pad;
 };
 window.addEventListener('pointerdown', (e) => {
-  if (e.pointerType !== 'touch' || !started) return;
+  if (e.pointerType !== 'touch') return;
   document.body.classList.add('touch');
+  if (mode !== 'play' || e.target.closest('#menuBtn')) return;
   if (over(shootEl, e)) {
     touch.shootId = e.pointerId;
     shootEl.classList.add('on');
@@ -234,15 +320,32 @@ function step(dt, mx, my, sprint, shoot) {
   const s = 1 + bh * 1.4;
   blobBall.scale.set(s, s, 1);
   blobBall.material.opacity = clamp(1 - bh * 0.75, 0.15, 1);
-  gameCam.update(dt, player, Math.hypot(mx, my));
+  if (mode !== 'menu') gameCam.update(dt, player, Math.hypot(mx, my));
+}
+
+// the main menu's camera: a slow walk around the player, who sits right of the menu column
+const attract = { a: 0.9, right: new THREE.Vector3(), look: new THREE.Vector3() };
+const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+function attractCam(dt) {
+  const cam = gameCam.camera, R = 7.6, fov = 32;
+  if (!calm) attract.a += dt * 0.07;
+  const c = Math.cos(attract.a), sn = Math.sin(attract.a);
+  if (cam.fov !== fov) { cam.fov = fov; cam.updateProjectionMatrix(); }
+  cam.position.set(player.pos.x + c * R, 1.85, player.pos.z + sn * R);
+  // looking past his shoulder pushes him toward the right of a wide screen
+  const shift = cam.aspect > 1.15 ? R * Math.tan(fov * Math.PI / 360) * cam.aspect * 0.4 : 0;
+  attract.right.set(sn, 0, -c);
+  attract.look.set(player.pos.x, 1.2, player.pos.z).addScaledVector(attract.right, -shift);
+  cam.lookAt(attract.look);
 }
 
 /** One frame of input and simulation. */
 function tick(dt) {
   input.update(dt);
-  if (started) {
-    if (input.hit('KeyC')) { $('camName').textContent = gameCam.cycle(); }
-    if (input.hit('KeyM')) audio.setMuted(!audio.muted);
+  const playing = mode === 'play';
+  if (playing) {
+    if (input.hit('KeyC')) { gameCam.cycle(); settings.camera = gameCam.mode; $('camName').textContent = gameCam.def.label; }
+    if (input.hit('KeyM')) { settings.sound = settings.sound === 'on' ? 'off' : 'on'; applySetting('sound'); }
     if (input.hit('KeyH')) $('keys').classList.toggle('dim');
     if (input.flick) flick(input.flick.x, input.flick.y, input.mod);
     if (input.hit('KeyJ')) player.move('cross');
@@ -251,23 +354,19 @@ function tick(dt) {
     if (input.hit('KeyQ')) player.hopMove('side', 1);
     if (input.hit('KeyE')) player.hopMove('side', -1);
     if (input.hit('KeyX')) player.hopMove('back');
-    if (input.usedGamepad !== padHints) {
-      // show the hints for whatever is in the player's hands
-      padHints = input.usedGamepad;
-      document.body.classList.toggle('pad', padHints);
-      $('keys').classList.remove('dim');
-      setTimeout(() => $('keys').classList.add('dim'), 14000);
-    }
+    // show the hints for whatever is in the player's hands
+    if (input.usedGamepad !== padHints) setDevice(input.usedGamepad);
   }
   let mx = input.move.x, my = input.move.y, sprint = input.sprint, shoot = input.shoot && shootArmed;
   if (touch.id !== null) { mx = touch.x; my = touch.y; }
   if (touch.sprintId !== null) sprint = true;
   if (touch.shootId !== null) shoot = true;
-  if (!started) { mx = my = 0; sprint = false; shoot = false; }
+  if (!playing) { mx = my = 0; sprint = false; shoot = false; }
   // the key that opens the gym must be let go before it can shoot
-  if (started && !input.shoot) shootArmed = true;
+  if (playing && !input.shoot) shootArmed = true;
   const n = dt > 1 / 45 ? 2 : 1;
   for (let i = 0; i < n; i++) step(dt / n, mx, my, sprint, shoot);
+  if (mode === 'menu') attractCam(dt);
   updateMeter(dt);
   input.endFrame();
 }
@@ -277,17 +376,19 @@ function frame(now) {
   if (!ready) return;
   const dt = Math.min((now - last) / 1000, 0.05);
   last = now;
-  tick(dt);
+  menu.update();
+  // a paused game holds still: only the menu listens
+  if (mode === 'pause') { input.update(dt); input.endFrame(); } else tick(dt);
   renderer.render(scene, gameCam.camera);
 }
 
 boot().then(() => {
   if (TEST) {
     // deterministic stepping hooks for automated checks
-    started = true;
-    $('gate').classList.add('gone');
+    if (!TEST_MENU) { mode = 'play'; menu.close(); gameCam.snap = true; }
     window.__game = {
-      player, gameCam, scene, renderer, THREE, nets, flick, MOVE, HOP, tick, input,
+      player, gameCam, scene, renderer, THREE, nets, flick, MOVE, HOP, tick, input, menu, settings, audio,
+      get mode() { return mode; },
       advance(seconds, mx = 0, my = 0, sprint = false, shoot = false, hz = 120) {
         const n = Math.round(seconds * hz);
         for (let i = 0; i < n; i++) step(1 / hz, mx, my, sprint, shoot);
@@ -306,9 +407,9 @@ boot().then(() => {
         renderer.render(scene, c);
       },
     };
-  } else {
-    requestAnimationFrame((t) => { last = t; frame(t); });
   }
+  syncMenu();
+  if (!TEST || TEST_MENU) requestAnimationFrame((t) => { last = t; frame(t); });
 }).catch((err) => {
   console.error(err);
   $('status').textContent = 'The gym failed to load. Reload the page to try again.';

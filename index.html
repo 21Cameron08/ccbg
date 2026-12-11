@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Orbiters basketball</title>
-<meta name="claude:search" content="A 3D college basketball game prototype set in Orbiters Arena, the blue and black home gym of the Orlando Orbiters. You run a player around the court and dribble and shoot the ball with keyboard, gamepad or touch, from a broadcast or on-court camera. Hold the shot button and release at the top of the jump: a timing meter decides the shot (green always goes in, yellow is a chance, red misses) and the ball plays out with real rim, backboard and net physics.">
+<title>Cam's College Basketball Game</title>
+<meta name="claude:search" content="Cam's College Basketball Game: a 3D college basketball game set in Orbiters Arena, the blue and black home gym of the Orlando Orbiters. A main menu (keyboard, mouse, touch or gamepad) leads to a shootaround, the controls list and settings for sound, camera and on-screen hints. You run a player around the court, dribble, use dribble moves, shoot jump shots, layups and dunks, from a broadcast or on-court camera. Hold the shot button and release at the top of the jump: a timing meter decides the shot (green always goes in, yellow is a chance, red misses) and the ball plays out with real rim, backboard and net physics.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Graduate&family=Barlow+Condensed:wght@500;600&display=swap" rel="stylesheet">
 <style>
@@ -42,19 +42,79 @@
   .keys span { white-space: nowrap; color: var(--muted); text-transform: uppercase; font-size: 14px; letter-spacing: 0.08em; }
   kbd { font-family: var(--body); font-weight: 600; font-size: 14px; color: var(--chalk); border: 1px solid rgba(242, 244, 248, 0.35); border-radius: 3px; padding: 1px 6px; margin-right: 4px; }
 
-  .gate { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px; text-align: center;
-    background: radial-gradient(ellipse at 50% 38%, rgba(30, 99, 216, 0.34), rgba(7, 9, 13, 0.92) 62%), var(--ink); transition: opacity 0.5s; }
-  .gate.live { background: radial-gradient(ellipse at 50% 40%, rgba(7, 9, 13, 0.25), rgba(7, 9, 13, 0.78) 70%); }
-  .gate.gone { opacity: 0; pointer-events: none; }
-  .gate h1 { font-family: var(--display); font-weight: 400; font-size: clamp(34px, 7vw, 76px); line-height: 1; margin: 0; letter-spacing: 0.06em; text-wrap: balance; text-shadow: 0 3px 0 #000, 0 0 40px rgba(30, 99, 216, 0.8); }
-  .gate h1 span { display: block; font-size: 0.36em; letter-spacing: 0.42em; color: var(--blue-bright); margin-bottom: 0.5em; text-shadow: none; }
-  .gate p { margin: 0; color: var(--muted); text-transform: uppercase; letter-spacing: 0.14em; font-size: 15px; }
+  /* main / pause menu: one column on the left, the live gym behind it */
+  .menu { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; overflow-y: auto; touch-action: pan-y; outline: none;
+    padding: clamp(18px, 4vh, 44px) clamp(20px, 7vw, 112px) 0;
+    background: linear-gradient(90deg, rgba(7, 9, 13, 0.94) 0%, rgba(7, 9, 13, 0.82) 30%, rgba(7, 9, 13, 0.3) 62%, rgba(7, 9, 13, 0.08) 100%);
+    transition: opacity 0.35s; }
+  .menu.closed { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity 0.35s, visibility 0s 0.35s; }
+  .menu[data-screen="loading"] { background: radial-gradient(ellipse at 78% 46%, rgba(30, 99, 216, 0.3), rgba(7, 9, 13, 0) 58%), var(--ink); }
+  .menu.paused { background: linear-gradient(90deg, rgba(7, 9, 13, 0.95) 0%, rgba(7, 9, 13, 0.86) 34%, rgba(7, 9, 13, 0.58) 100%); }
+  .menu-col { margin: auto 0; width: min(430px, 100%); padding-bottom: 20px; }
+  .menu[data-screen="controls"] .menu-col { width: min(760px, 100%); }
+
+  .title { margin: 0 0 clamp(22px, 5vh, 44px); font-weight: 400; width: max-content; max-width: 100%; }
+  .title span { display: block; }
+  .t-own { font-family: var(--body); font-weight: 600; font-size: clamp(15px, 1.5vw, 20px); letter-spacing: 0.46em; text-transform: uppercase; color: var(--blue-bright); margin-bottom: 0.7em; }
+  .t-big { font-family: var(--display); font-size: clamp(38px, 6.1vw, 88px); line-height: 0.98; letter-spacing: 0.03em; text-shadow: 0 3px 0 #000; }
+  .t-end { display: flex !important; align-items: center; gap: 0.7em; margin-top: 0.55em; font-family: var(--display); font-size: clamp(15px, 1.9vw, 27px); letter-spacing: 0.62em; }
+  .t-end::after { content: ""; flex: 1; height: 2px; background: var(--blue); }
+  .menu:not([data-screen="main"]):not([data-screen="loading"]) .title { display: none; }
+  .brand { display: none; margin: 0 0 6px; font-weight: 600; font-size: 14px; letter-spacing: 0.3em; text-transform: uppercase; color: var(--blue-bright); }
+  .menu:not([data-screen="main"]):not([data-screen="loading"]) .brand { display: block; }
+  .screen[hidden] { display: none; }
+  .screen h2 { margin: 0 0 18px; font-family: var(--display); font-weight: 400; font-size: clamp(28px, 3.6vw, 42px); letter-spacing: 0.06em; line-height: 1.05; }
+  .screen p { margin: 0 0 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.14em; font-size: 15px; }
+
+  .items { display: flex; flex-direction: column; gap: 4px; max-width: 430px; }
+  .item { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 11px 16px 9px 16px; border-left: 4px solid rgba(242, 244, 248, 0.16);
+    font-family: var(--display); font-size: clamp(17px, 1.7vw, 21px); letter-spacing: 0.1em; text-transform: uppercase; color: #c3cbdb; cursor: pointer; }
+  .item small { font-family: var(--body); font-weight: 500; font-size: 14px; letter-spacing: 0.1em; color: var(--muted); text-align: right; }
+  .item.sel { color: #fff; background: var(--blue); border-left-color: var(--chalk); }
+  .item.sel small { color: #d8e5ff; }
+  .item.gap { margin-top: 14px; }
+  .pick { display: inline-flex; align-items: baseline; gap: 10px; font-family: var(--body); font-weight: 600; font-size: 17px; letter-spacing: 0.1em; }
+  .pick i { font-style: normal; padding: 0 6px; opacity: 0; }
+  .item.sel .pick i { opacity: 0.9; }
+  .pick b { font-weight: 600; min-width: 5.6em; text-align: center; }
+
+  .ctl th:first-child { width: 22%; } .ctl th.c-kb { width: 36%; }
+  .ctl { width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 16px; line-height: 1.25; }
+  .ctl th { text-align: left; font-weight: 600; font-size: 13px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); padding: 0 16px 7px 0; border-bottom: 1px solid rgba(242, 244, 248, 0.24); }
+  .ctl td { padding: 5px 16px 4px 0; border-bottom: 1px solid rgba(242, 244, 248, 0.08); color: #c3cbdb; vertical-align: baseline; }
+  .ctl td:first-child { color: var(--chalk); font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
+  body:not(.pad) .ctl th.c-kb, .pad .ctl th.c-gp { color: var(--blue-bright); }
+  .touch-note { display: none; }
+  .touch .touch-note { display: block; }
+  @media (max-width: 640px) {
+    body:not(.pad) .ctl .c-gp, .pad .ctl .c-kb { display: none; }
+  }
+
+  .prompts { position: sticky; bottom: 0; margin-top: auto; padding: 12px 0 16px; display: flex; justify-content: space-between; align-items: baseline; gap: 16px; color: var(--muted); font-size: 14px; letter-spacing: 0.1em; text-transform: uppercase; }
+  .prompts .row { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+  .prompts span { white-space: nowrap; }
+  .prompts .gp, .pad .prompts .kb { display: none; }
+  .pad .prompts .gp { display: flex; }
+  .menu[data-screen="loading"] .prompts .row, .touch:not(.pad) .prompts .row { visibility: hidden; }
+  .menu:not([data-screen="settings"]) .p-change, .menu[data-screen="main"] .p-back { display: none; }
+  @media (hover: none) and (pointer: coarse) { body:not(.pad) .prompts .row { visibility: hidden; } }
+  @media (max-aspect-ratio: 1/1) {
+    .menu, .menu.paused { background: linear-gradient(180deg, rgba(7, 9, 13, 0.9) 0%, rgba(7, 9, 13, 0.8) 55%, rgba(7, 9, 13, 0.45) 100%); }
+  }
+  .venue { text-align: right; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); }
+  @media (max-width: 720px) { .venue { display: none; } }
+
   .bar { width: min(320px, 70vw); height: 4px; background: rgba(242, 244, 248, 0.14); }
   .bar i { display: block; height: 100%; width: 0; background: var(--blue-bright); transition: width 0.2s; }
-  button.go { font-family: var(--display); font-size: 20px; letter-spacing: 0.16em; color: var(--chalk); background: var(--blue); border: 0; padding: 14px 34px 12px; cursor: pointer; box-shadow: 0 4px 0 #0a2c6b; }
-  button.go:hover { background: #2a72ee; }
-  button.go:focus-visible { outline: 3px solid var(--chalk); outline-offset: 3px; }
-  button.go[hidden] { display: none; }
+
+  .hud { transition: opacity 0.3s; }
+  .menu-open .hud { opacity: 0; }
+  .menu-open .hud .menu-btn { pointer-events: none; }
+  .hud-right { display: flex; gap: 8px; align-items: stretch; }
+  .menu-btn { pointer-events: auto; font-family: var(--body); font-weight: 600; font-size: 14px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--chalk); background: var(--panel); border: 1px solid rgba(242, 244, 248, 0.3); padding: 6px 14px; cursor: pointer; }
+  .menu-btn:hover { background: var(--blue); }
+  .menu-btn:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
+  .keys.off { display: none; }
 
   /* shot timing meter: rides beside the shooter */
   .meter { position: fixed; left: 0; top: 0; width: 14px; height: 132px; margin-top: -66px; opacity: 0; transition: opacity 0.22s; pointer-events: none; }
@@ -77,8 +137,9 @@
   .turbo.on { background: rgba(30, 99, 216, 0.8); }
   .turbo.shoot { bottom: 132px; right: 34px; width: 104px; height: 104px; font-size: 15px; border-color: rgba(242, 244, 248, 0.7); }
   .touch .turbo { display: flex; }
+  .touch.menu-open .turbo { display: none; }
   .touch .keys { display: none; }
-  @media (prefers-reduced-motion: reduce) { .gate, .keys, .bar i, .meter { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .menu, .menu.closed, .hud, .keys, .bar i, .meter { transition: none; } }
 </style>
 </head>
 <body>
@@ -86,7 +147,7 @@
 <div class="hud" id="hud">
   <div class="hud-top">
     <div class="mark">ORLANDO ORBITERS<small>Orbiters Arena &middot; shootaround</small></div>
-    <div class="cam">Camera <b id="camName">Broadcast</b></div>
+    <div class="hud-right"><div class="cam">Camera <b id="camName">Broadcast</b></div><button class="menu-btn" id="menuBtn" type="button" tabindex="-1">Menu</button></div>
   </div>
   <div class="keys" id="keys">
     <div class="row kb">
@@ -101,6 +162,7 @@
       <span><kbd>X</kbd>Step back</span>
       <span><kbd>C</kbd>Camera</span>
       <span><kbd>M</kbd>Sound</span>
+      <span><kbd>Esc</kbd>Menu</span>
     </div>
     <div class="row gp">
       <span><kbd>L stick</kbd>Move</span>
@@ -112,6 +174,7 @@
       <span><kbd>R stick</kbd>Straight back: behind the back</span>
       <span><kbd>LT</kbd>+<kbd>R stick</kbd>Side step, step back</span>
       <span><kbd>Y</kbd>Camera</span>
+      <span><kbd>Start</kbd>Menu</span>
     </div>
   </div>
 </div>
@@ -119,11 +182,77 @@
 <div class="turbo" id="turbo">SPRINT</div>
 <div class="turbo shoot" id="shootBtn">SHOOT</div>
 <div class="meter" id="meter"><div class="track" id="meterTrack"><div class="fill" id="meterFill"></div></div><div class="tick" id="meterTick"></div><div class="label" id="meterLabel"></div></div>
-<div class="gate" id="gate">
-  <h1><span>Orlando</span>Orbiters</h1>
-  <p id="status">Opening the gym</p>
-  <div class="bar" id="bar"><i></i></div>
-  <button class="go" id="go" hidden>Take the floor</button>
+<div class="menu" id="menu" data-screen="loading" role="menu" tabindex="0" aria-label="Game menu">
+  <div class="menu-col">
+    <h1 class="title"><span class="t-own">Cam&rsquo;s</span><span class="t-big">College<br>Basketball</span><span class="t-end">Game</span></h1>
+    <p class="brand">Cam&rsquo;s College Basketball Game</p>
+
+    <div class="screen" data-name="loading">
+      <p id="status">Opening the gym</p>
+      <div class="bar" id="bar"><i></i></div>
+    </div>
+
+    <div class="screen" data-name="main" hidden>
+      <div class="items">
+        <div class="item" role="menuitem" data-act="play">Shootaround<small>Orbiters Arena</small></div>
+        <div class="item" role="menuitem" data-act="controls">Controls</div>
+        <div class="item" role="menuitem" data-act="settings">Settings</div>
+      </div>
+    </div>
+
+    <div class="screen" data-name="pause" hidden>
+      <h2>Paused</h2>
+      <div class="items">
+        <div class="item" role="menuitem" data-act="resume">Resume</div>
+        <div class="item" role="menuitem" data-act="controls">Controls</div>
+        <div class="item" role="menuitem" data-act="settings">Settings</div>
+        <div class="item gap" role="menuitem" data-act="quit">Main menu</div>
+      </div>
+    </div>
+
+    <div class="screen" data-name="controls" hidden>
+      <h2>Controls</h2>
+      <table class="ctl">
+        <thead><tr><th>Action</th><th class="c-kb">Keyboard</th><th class="c-gp">Gamepad</th></tr></thead>
+        <tbody>
+          <tr><td>Move</td><td class="c-kb">W A S D</td><td class="c-gp">Left stick</td></tr>
+          <tr><td>Sprint</td><td class="c-kb">Shift</td><td class="c-gp">RT</td></tr>
+          <tr><td>Jump shot</td><td class="c-kb">Hold Space, let go at the top</td><td class="c-gp">Hold X / &#9633;, let go at the top</td></tr>
+          <tr><td>Layup</td><td class="c-kb">Space while driving at the rim</td><td class="c-gp">X / &#9633; while driving at the rim</td></tr>
+          <tr><td>Dunk</td><td class="c-kb">Space while sprinting at the rim; keep holding to hang</td><td class="c-gp">X / &#9633; with RT at the rim; keep holding to hang</td></tr>
+          <tr><td>Crossover</td><td class="c-kb">J</td><td class="c-gp">Right stick toward the off hand</td></tr>
+          <tr><td>Between the legs</td><td class="c-kb">K</td><td class="c-gp">Right stick back and toward the off hand</td></tr>
+          <tr><td>Behind the back</td><td class="c-kb">L</td><td class="c-gp">Right stick straight back</td></tr>
+          <tr><td>Side step</td><td class="c-kb">Q / E</td><td class="c-gp">LT + right stick left or right</td></tr>
+          <tr><td>Step back</td><td class="c-kb">X</td><td class="c-gp">LT + right stick back</td></tr>
+          <tr><td>Camera</td><td class="c-kb">C</td><td class="c-gp">Y / &#9651;</td></tr>
+          <tr><td>Menu</td><td class="c-kb">Esc or P</td><td class="c-gp">Start</td></tr>
+        </tbody>
+      </table>
+      <p class="touch-note">Touch: drag anywhere to move, with Sprint and Shoot buttons on the right.</p>
+      <div class="items">
+        <div class="item" role="menuitem" data-act="back">Back</div>
+      </div>
+    </div>
+
+    <div class="screen" data-name="settings" hidden>
+      <h2>Settings</h2>
+      <div class="items">
+        <div class="item" role="menuitem" data-opt="sound">Sound<span class="pick"><i data-dir="-1">&lsaquo;</i><b class="val"></b><i data-dir="1">&rsaquo;</i></span></div>
+        <div class="item" role="menuitem" data-opt="camera">Camera<span class="pick"><i data-dir="-1">&lsaquo;</i><b class="val"></b><i data-dir="1">&rsaquo;</i></span></div>
+        <div class="item" role="menuitem" data-opt="hints">Control hints<span class="pick"><i data-dir="-1">&lsaquo;</i><b class="val"></b><i data-dir="1">&rsaquo;</i></span></div>
+        <div class="item gap" role="menuitem" data-act="back">Back</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="prompts">
+    <div>
+      <div class="row kb"><span><kbd>&uarr;</kbd><kbd>&darr;</kbd>Move</span><span class="p-change"><kbd>&larr;</kbd><kbd>&rarr;</kbd>Change</span><span><kbd>Enter</kbd>Select</span><span class="p-back"><kbd>Esc</kbd>Back</span></div>
+      <div class="row gp"><span><kbd>D-pad</kbd>Move</span><span class="p-change"><kbd>&larr;</kbd><kbd>&rarr;</kbd>Change</span><span><kbd>A</kbd><kbd>&#10005;</kbd>Select</span><span class="p-back"><kbd>B</kbd><kbd>&#9675;</kbd>Back</span></div>
+    </div>
+    <div class="venue">Orbiters Arena &middot; Orlando</div>
+  </div>
 </div>
 <script type="module" src="/src/main.js"></script>
 </body>

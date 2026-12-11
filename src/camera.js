@@ -63,6 +63,12 @@ export class GameCamera {
     return this.def.label;
   }
 
+  setMode(key) {
+    if (!CAMERAS[key]) return;
+    this.mode = key;
+    this.def.basis(this.side, this.right, this.forward);
+  }
+
   /** stick: current stick deflection, so steering never flips under a held direction. */
   update(dt, player, stick = 0) {
     const d = this.def;

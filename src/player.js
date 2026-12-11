@@ -189,6 +189,30 @@ export class Player {
     }
   }
 
+  /** Back to a standing dribble at a spot on the floor, whatever was going on. */
+  reset(x, z, heading = Math.PI / 2) {
+    this.pos.set(x, 0, z);
+    this.vel.set(0, 0, 0);
+    this.acc.set(0, 0, 0);
+    this.heading = this.headingS.x = heading; this.headingS.v = 0;
+    this.speed = 0;
+    this.mv = this.hop = this.shot = this.lay = this.free = this._buf = null;
+    this._wantShot = false; this._held = false;
+    this.mode = 'dribble';
+    this.hand = this.handS = -1;
+    this.hb.L.w = 0; this.hb.R.w = 1;
+    this.catchT = 1; this.catchK.t = 1;
+    this.jumpY = 0; this.hopW = 0;
+    this.dribble = 0.2;
+    const bp = this.ballPolar;
+    bp.rS.x = 0.42; bp.rS.v = 0; bp.aS.x = heading - 0.78; bp.aS.v = 0;
+    this.focus.w = 0;
+    this.ball.scale.set(1, 1, 1);
+    this.group.rotation.set(0, heading, 0);
+    for (let i = 0; i < 30; i++) this.update(1 / 60, ZERO, false);
+    this.events.length = 0;
+  }
+
   // --------------------------------------------------------- dribble moves ---
   /** type: 'cross' | 'legs' | 'back'. Runs now, or as soon as the current move lets go. */
   move(type) {
