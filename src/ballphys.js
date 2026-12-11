@@ -28,25 +28,35 @@ export const SURF = {
 };
 
 const HALF_L = 14.3256;
-function makeHoop(sg, index) {
+/** style 'floor': a padded stanchion on the baseline; 'hung': the board hangs on pipes from the roof. */
+function makeHoop(sg, index, style = 'floor') {
   const bx = (a, b, y0, y1, z, type) => ({
     x0: sg > 0 ? a : -b, x1: sg > 0 ? b : -a, y0, y1, z0: -z, z1: z, type,
   });
-  const cap = (xa, ya, xb, yb, r) => ({ ax: sg * xa, ay: ya, bx: sg * xb, by: yb, r, type: 'pad' });
-  return {
-    index, sg, cx: sg * RIM_X, cz: 0,
-    boxes: [
-      bx(BOARD_X, BOARD_X + 0.06, 2.862, 3.9624, 0.92, 'board'),
-      bx(12.9456, BOARD_X, 2.9625, 3.0475, 0.065, 'rim'),           // rim bracket
-      bx(13.1856, 13.3656, 4.12, 4.72, 0.4, 'pad'),                 // shot clock
-      bx(HALF_L + 1.5, HALF_L + 3.6, 0, 0.9, 0.6, 'pad'),           // stanchion base
-      bx(HALF_L + 1.26, HALF_L + 1.5, 0, 1.8, 0.68, 'pad'),         // front pad
-    ],
-    caps: [
-      cap(HALF_L + 2.2, 0.85, HALF_L + 0.75, 3.02, 0.17),           // mast
-      cap(HALF_L + 0.8, 3.02, HALF_L - 1.08, 3.42, 0.13),           // boom
-    ],
-  };
+  const cap = (xa, ya, xb, yb, r, type = 'pad', z = 0) => ({ ax: sg * xa, ay: ya, bx: sg * xb, by: yb, r, type, z });
+  const boxes = [
+    bx(BOARD_X, BOARD_X + 0.06, 2.862, 3.9624, 0.92, 'board'),
+    bx(12.9456, BOARD_X, 2.9625, 3.0475, 0.065, 'rim'),           // rim bracket
+    bx(13.1856, 13.3656, 4.12, 4.72, 0.4, 'pad'),                 // shot clock
+  ];
+  const caps = [];
+  if (style === 'hung') {
+    for (const z of [-0.46, 0.46]) {
+      caps.push(cap(14.4, 3.05, 14.4, 9.1, 0.04, 'pad', z));      // drop pipe
+      caps.push(cap(14.4, 3.10, BOARD_X + 0.08, 3.10, 0.04, 'pad', z));
+      caps.push(cap(14.4, 3.86, BOARD_X + 0.08, 3.86, 0.04, 'pad', z));
+    }
+  } else {
+    boxes.push(
+      bx(HALF_L + 1.5, HALF_L + 3.6, 0, 0.9, 0.6, 'pad'),         // stanchion base
+      bx(HALF_L + 1.26, HALF_L + 1.5, 0, 1.8, 0.68, 'pad'),       // front pad
+    );
+    caps.push(
+      cap(HALF_L + 2.2, 0.85, HALF_L + 0.75, 3.02, 0.17),         // mast
+      cap(HALF_L + 0.8, 3.02, HALF_L - 1.08, 3.42, 0.13),         // boom
+    );
+  }
+  return { index, sg, cx: sg * RIM_X, cz: 0, boxes, caps };
 }
 export const HOOPS = [makeHoop(1, 0), makeHoop(-1, 1)];
 
@@ -57,6 +67,13 @@ const WALLS = [
   { axis: 'z', at: 10.5, dir: -1, h: 1.15 },
   { axis: 'z', at: -9.0, dir: 1, h: 0.8 },
 ];
+
+/** The ball's surroundings in another building: how the baskets are held up, where the walls are. */
+export function setVenue(hoopStyle, walls) {
+  HOOPS.forEach((h, i) => Object.assign(h, makeHoop(h.sg, i, hoopStyle)));
+  WALLS.length = 0;
+  WALLS.push(...walls);
+}
 
 export function makeState() {
   return {
@@ -205,13 +222,13 @@ export function stepBall(s, cb) {
         else contact(s, 0, -1, 0, py0 + BALL_R, b.type, hi, cb);
       }
     }
-    // padded mast and boom (capsules in the z = 0 plane)
+    // mast and boom, or the pipes a hung board rides on (capsules in a plane of constant z)
     for (let i = 0; i < h.caps.length; i++) {
       const c = h.caps[i];
       const sx = c.bx - c.ax, sy = c.by - c.ay;
       let u = ((s.x - c.ax) * sx + (s.y - c.ay) * sy) / (sx * sx + sy * sy);
       u = u < 0 ? 0 : u > 1 ? 1 : u;
-      const ex = s.x - (c.ax + sx * u), ey = s.y - (c.ay + sy * u), ez = s.z;
+      const ex = s.x - (c.ax + sx * u), ey = s.y - (c.ay + sy * u), ez = s.z - c.z;
       const d = Math.hypot(ex, ey, ez);
       const pen = BALL_R + c.r - d;
       if (pen > 0 && d > 1e-7) contact(s, ex / d, ey / d, ez / d, pen, c.type, hi, cb);

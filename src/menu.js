@@ -2,8 +2,9 @@
  * Main / pause menu. One list of items on screen at a time; the same three verbs
  * (move, choose, back) work from keyboard, mouse, touch and gamepad.
  *
- * handlers: act(name) for buttons, opt(name, dir) -> label for settings rows,
- * label(name) -> current label, device(kind) when an input device is used.
+ * handlers: act(name, item) for buttons, opt(name, dir) -> label for settings rows,
+ * label(name) -> current label, focus(screen, item) when the highlight lands on a row,
+ * device(kind) when an input device is used.
  */
 export class Menu {
   constructor(root, handlers) {
@@ -79,6 +80,7 @@ export class Menu {
     const cur = items[this.index];
     this.root.setAttribute('aria-activedescendant', cur.id);
     if (cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
+    if (this.h.focus && this.open) this.h.focus(this.screen, cur);
   }
 
   move(d) { this.select(this.index + d); }
@@ -88,7 +90,7 @@ export class Menu {
     if (!it) return;
     if (it.dataset.opt) this.adjust(1);
     else if (it.dataset.act === 'back') this.back();
-    else this.h.act(it.dataset.act);
+    else this.h.act(it.dataset.act, it);
   }
 
   /** Left / right on a settings row. */

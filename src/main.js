@@ -1,13 +1,15 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Input } from './input.js';
-import { Player } from './player.js';
+import { Player, setObstacles } from './player.js';
 import { Defender, setLevel, DEF } from './defender.js';
 import { Versus } from './versus.js';
 import { GameCamera, CAMERAS } from './camera.js';
 import { GameAudio } from './audio.js';
 import { Menu } from './menu.js';
-import { setupArena, bakeEnvironment, makeBlob } from './arena.js';
+import { setupArena, makeNets, bakeEnvironment, makeBlob } from './arena.js';
+import { ARENAS, arenaById } from './arenas.js';
+import { setVenue } from './ballphys.js';
 import { BALL_R } from './dribble.js';
 import { MOVE, HOP } from './moves.js';
 import { clamp, saturate } from './util.js';
@@ -44,12 +46,16 @@ resize();
 // ------------------------------------------------------------- loading ---
 const base = import.meta.env.BASE_URL;
 // models default to files beside the page; a hosted build can remap them in assets/models.json
-const files = { arena: 'assets/arena.glb', player: 'assets/player.glb', defender: 'assets/defender.glb', ball: 'assets/ball.glb' };
+const files = {
+  arena: 'assets/arena.glb', gym: 'assets/gym.glb', player: 'assets/player.glb', defender: 'assets/defender.glb', ball: 'assets/ball.glb',
+  seats: 'assets/seats.json', gymSeats: 'assets/gym_seats.json',
+};
+for (const a of ARENAS) a.shots.forEach((k, i) => { files[k] = `assets/arenas/${a.id}-${i + 1}.jpg`; });
 const resolveUrl = (u) => (/^(\/|https?:)/.test(u) ? u : base + u);
 const progress = {};
 function setProgress() {
   const vals = Object.values(progress);
-  const p = vals.length ? vals.reduce((a, b) => a + b, 0) / Object.keys(files).length : 0;
+  const p = vals.length ? vals.reduce((a, b) => a + b, 0) / 4 : 0;        // four models open the game
   $('bar').firstElementChild.style.width = `${Math.round(p * 100)}%`;
 }
 const loader = new GLTFLoader();
@@ -59,7 +65,7 @@ const load = (key) => new Promise((resolve, reject) => {
   }, reject);
 });
 
-let player, defender, versus, blobPlayer, blobDef, blobBall, nets = [], ready = false;
+let player, defender, versus, ball, blobPlayer, blobDef, blobBall, nets = [], ready = false;
 // 'boot' while loading, 'menu' on the main menu (the gym idles behind it), 'play', 'pause'
 let mode = 'boot';
 const HOME = { x: -2.2, z: 1.6 };
@@ -69,13 +75,12 @@ async function boot() {
     const remap = await fetch(base + 'assets/models.json').then((r) => (r.ok ? r.json() : {}));
     Object.assign(files, remap);
   } catch (e) { /* no remap: use the defaults */ }
-  const [arena, playerGltf, defGltf, ballGltf, seats] = await Promise.all([
-    load('arena'), load('player'), load('defender'), load('ball'),
-    fetch(base + 'assets/seats.json').then((r) => r.json()),
+  if (!ARENAS.some((a) => a.id === settings.arena)) settings.arena = ARENAS[0].id;
+  const [playerGltf, defGltf, ballGltf] = await Promise.all([
+    load('player'), load('defender'), load('ball'), fetchArena(settings.arena),
   ]);
-  nets = setupArena(scene, renderer, arena, seats).nets;
 
-  const ball = ballGltf.scene.children[0];
+  ball = ballGltf.scene.children[0];
   ball.castShadow = true;
   ball.material.envMapIntensity = 0.9;
   ball.material.normalScale.set(0.8, 0.8);
@@ -99,9 +104,9 @@ async function boot() {
   blobBall = makeBlob(0.5);
   scene.add(blobPlayer, blobDef, blobBall);
 
-  // settle the pose, then bake reflections of the empty gym
+  // settle the pose, then open the building
   for (let i = 0; i < 30; i++) player.update(1 / 60, { x: 0, z: 0 }, false);
-  bakeEnvironment(scene, renderer, [player.group, defender.group, ball, blobPlayer, blobDef, blobBall]);
+  await useArena(settings.arena);
   defender.group.visible = true;
   renderer.compile(scene, gameCam.camera);
   defender.group.visible = false;
@@ -112,8 +117,94 @@ async function boot() {
   menu.show('main');
 }
 
+// -------------------------------------------------------------- arenas ---
+const settings = { sound: 'on', camera: 'broadcast', hints: 'fade', level: 'normal', arena: params.get('arena') || ARENAS[0].id };
+const venues = {};              // id -> the built set, once it has been opened
+const pending = {};             // id -> its files on the way
+/** Start (or join) the download of a building's model and seat map. */
+function fetchArena(id) {
+  const a = arenaById(id);
+  if (!pending[id]) {
+    pending[id] = Promise.all([load(a.model), fetch(resolveUrl(files[a.seats])).then((r) => r.json())])
+      .catch((e) => { delete pending[id]; throw e; });
+  }
+  return pending[id];
+}
+/** Move the game into a building: its set, lights, reflections, cameras, walls and sound. */
+async function useArena(id) {
+  const a = arenaById(id);
+  const [gltf, seats] = await fetchArena(a.id);
+  if (!venues[a.id]) venues[a.id] = setupArena(scene, renderer, gltf, seats, a.look);
+  const v = venues[a.id];
+  for (const [k, o] of Object.entries(venues)) {
+    o.group.visible = k === a.id;
+    // only the building in use keeps its big shadow map
+    if (k !== a.id && o.key.shadow.map) { o.key.shadow.map.dispose(); o.key.shadow.map = null; }
+  }
+  if (!nets.length) nets = makeNets(scene, v.netSource);
+  if (!v.env) v.env = bakeEnvironment(scene, renderer, [player.group, defender.group, ball, blobPlayer, blobDef, blobBall]);
+  scene.environment = v.env;
+  scene.environmentIntensity = a.look.env;
+  renderer.toneMappingExposure = a.look.exposure;
+  gameCam.setVenue(a.cam);
+  setVenue(a.hoops, a.walls);
+  setObstacles(a.obstacles);
+  audio.setRoom(a.room);
+  settings.arena = a.id;
+  for (const el of document.querySelectorAll('[data-venue]')) el.textContent = el.dataset.venue === 'full' ? `${a.name} \u00b7 ${a.place}` : a.name;
+  paintArenaRows();
+}
+
+// the Arenas screen: a row per building, and a card about whichever row is lit
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const arenaList = $('arenaList'), arenaCard = $('arenaCard');
+for (const a of [...ARENAS].reverse()) {
+  arenaList.insertAdjacentHTML('afterbegin',
+    `<div class="item arena" role="menuitem" data-act="arena" data-arena="${a.id}"><img alt="" width="96" height="54"><span class="an">${esc(a.name)}<small>${esc(a.team)}</small></span><em></em></div>`);
+}
+let arenaBusy = null, arenaShown = null, arenaPics = false;
+function paintArenaRows() {
+  for (const row of arenaList.querySelectorAll('.arena')) {
+    const id = row.dataset.arena;
+    row.classList.toggle('here', id === settings.arena);
+    row.lastElementChild.textContent = arenaBusy === id ? 'Opening\u2026' : id === settings.arena ? 'Playing here' : 'Play here';
+  }
+}
+/** Fill the card with one building: snapshots, the facts, and the stories. */
+function showArena(id) {
+  if (!arenaPics) {
+    arenaPics = true;
+    for (const row of arenaList.querySelectorAll('.arena')) row.firstElementChild.src = resolveUrl(files[arenaById(row.dataset.arena).shots[0]]);
+  }
+  if (arenaShown === id) return;
+  arenaShown = id;
+  const a = arenaById(id);
+  const facts = [
+    ['Home of', a.team], ['School', `${a.school}, est. ${a.founded}`], ['Where', a.city], ['Conference', a.conference],
+    ['Opened', a.opened], ['Seats', a.capacity.toLocaleString('en-US')], ['Known as', a.aka], ['Their game', a.style],
+  ];
+  arenaCard.innerHTML = `<div class="shots">${a.shots.map((k) => `<img alt="" src="${esc(resolveUrl(files[k]))}">`).join('')}</div>`
+    + `<h3>${esc(a.name)}<span class="sw">${a.colors.map(([n, c]) => `<i style="background:${c}" title="${esc(n)}"></i>`).join('')}${esc(a.colors.map((c) => c[0]).join(' / '))}</span></h3>`
+    + `<dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>`
+    + `<h4>The school</h4><p>${esc(a.lore.school)}</p><h4>The building</h4><p>${esc(a.lore.arena)}</p>`;
+  arenaCard.style.borderTopColor = a.colors[0][1];
+}
+async function chooseArena(id) {
+  if (arenaBusy || id === settings.arena) return;
+  arenaBusy = id;
+  paintArenaRows();
+  try {
+    await useArena(id);
+    player.reset(HOME.x, HOME.z);
+    renderer.compile(scene, gameCam.camera);
+  } catch (e) {
+    console.error(e);
+  }
+  arenaBusy = null;
+  paintArenaRows();
+}
+
 // ---------------------------------------------------------------- menu ---
-const settings = { sound: 'on', camera: 'broadcast', hints: 'fade', level: 'normal' };
 const OPTIONS = {
   sound: { on: 'On', off: 'Off' },
   camera: Object.fromEntries(Object.entries(CAMERAS).map(([k, c]) => [k, c.label])),
@@ -154,8 +245,10 @@ const menu = new Menu($('menu'), {
     settings[name] = keys[(keys.indexOf(settings[name]) + dir + keys.length) % keys.length];
     applySetting(name);
   },
-  act(name) {
+  act(name, item) {
     if (name === 'play') play('shoot');
+    else if (name === 'arenas') { menu.show(name, true); fetchArena(ARENAS.find((a) => a.id !== settings.arena).id).catch(() => {}); }
+    else if (name === 'arena') chooseArena(item.dataset.arena);
     else if (name === 'to11' || name === 'free') play(name);
     else if (name === 'again') { mode = 'menu'; play(game); }
     else if (name === 'versus') menu.show(name, true);
@@ -163,6 +256,9 @@ const menu = new Menu($('menu'), {
     else if (name === 'pause') pause();
     else if (name === 'quit') quit();
     else if (name === 'controls' || name === 'settings') menu.show(name, true);
+  },
+  focus(screen, item) {
+    if (screen === 'arenas') showArena(item.dataset.arena || arenaShown || settings.arena);
   },
   device: (kind) => setDevice(kind === 'pad'),
 });
@@ -502,11 +598,11 @@ boot().then(() => {
     // deterministic stepping hooks for automated checks
     if (!TEST_MENU) { mode = 'play'; menu.close(); gameCam.snap = true; }
     window.__game = {
-      player, defender, versus, gameCam, scene, renderer, THREE, nets, flick, MOVE, HOP, tick, input, menu, settings, audio,
+      player, defender, versus, gameCam, scene, renderer, THREE, get nets() { return nets; }, ball, flick, MOVE, HOP, tick, input, menu, settings, audio,
       get mode() { return mode; },
       get game() { return game; },
       start(kind) { mode = 'menu'; play(kind); },
-      setLevel, DEF,
+      setLevel, DEF, useArena, ARENAS, venues,
       advance(seconds, mx = 0, my = 0, sprint = false, shoot = false, hz = 120, post = false) {
         const n = Math.round(seconds * hz);
         for (let i = 0; i < n; i++) step(1 / hz, mx, my, sprint, shoot, post);

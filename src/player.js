@@ -14,6 +14,11 @@ const OBSTACLES = [
   { x0: 15.45, x1: 18.0, z0: -0.72, z1: 0.72 },      // east stanchion base
   { x0: -18.0, x1: -15.45, z0: -0.72, z1: 0.72 },    // west stanchion base
 ];
+/** What stands on the floor differs by building: stanchion bases in one, balcony columns in another. */
+export function setObstacles(list) {
+  OBSTACLES.length = 0;
+  OBSTACLES.push(...list);
+}
 const BODY_R = 0.34;
 
 const V = () => new THREE.Vector3();

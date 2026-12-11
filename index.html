@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Cam's College Basketball Game</title>
-<meta name="claude:search" content="Cam's College Basketball Game: a 3D college basketball game set in Orbiters Arena, the blue and black home gym of the Orlando Orbiters. A main menu (keyboard, mouse, touch or gamepad) leads to a shootaround, one-on-one against an AI defender who slides, contests and blocks shots, reaches for steals and rebounds misses (a game to 11 by 1s and 2s, or unlimited possessions), the controls list and settings for sound, camera and on-screen hints. You run a player around the court, dribble, use dribble moves, shoot jump shots, layups and dunks, post up with your back to the basket for turnarounds, fadeaways, hook shots and power dunks, from a broadcast or on-court camera. Hold the shot button and release at the top of the jump: a timing meter decides the shot (green always goes in, yellow is a chance, red misses) and the ball plays out with real rim, backboard and net physics.">
+<meta name="claude:search" content="Cam's College Basketball Game: a 3D college basketball game with two arenas to play in: Launchpad Arena, the blue and black home of the Orlando Orbiters, and Halley Gymnasium, the Cape City Comets' old brick Northeast gym. A main menu (keyboard, mouse, touch or gamepad) leads to a shootaround, one-on-one against an AI defender who slides, contests and blocks shots, reaches for steals and rebounds misses (a game to 11 by 1s and 2s, or unlimited possessions), an Arenas screen with snapshots, facts and the story of each school and building, the controls list and settings for sound, camera and on-screen hints. You run a player around the court, dribble, use dribble moves, shoot jump shots, layups and dunks, post up with your back to the basket for turnarounds, fadeaways, hook shots and power dunks, from a broadcast or on-court camera. Hold the shot button and release at the top of the jump: a timing meter decides the shot (green always goes in, yellow is a chance, red misses) and the ball plays out with real rim, backboard and net physics.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Graduate&family=Barlow+Condensed:wght@500;600&display=swap" rel="stylesheet">
 <style>
@@ -52,6 +52,33 @@
   .menu.paused { background: linear-gradient(90deg, rgba(7, 9, 13, 0.95) 0%, rgba(7, 9, 13, 0.86) 34%, rgba(7, 9, 13, 0.58) 100%); }
   .menu-col { margin: auto 0; width: min(430px, 100%); padding-bottom: 20px; }
   .menu[data-screen="controls"] .menu-col { width: min(760px, 100%); }
+  .menu[data-screen="arenas"] .menu-col { width: min(1160px, 100%); }
+  .menu[data-screen="arenas"] { background: linear-gradient(90deg, rgba(7, 9, 13, 0.95) 0%, rgba(7, 9, 13, 0.86) 40%, rgba(7, 9, 13, 0.6) 100%); }
+
+  /* arenas: pick a building on the left, read about it on the right */
+  .arenas { display: grid; grid-template-columns: minmax(270px, 350px) minmax(0, 1fr); gap: 26px; align-items: start; }
+  .item.arena { display: grid; grid-template-columns: 96px minmax(0, 1fr); column-gap: 12px; row-gap: 5px; align-items: start; padding: 9px 12px 9px 10px; }
+  .item.arena img { grid-row: 1 / span 2; width: 96px; height: 54px; object-fit: cover; background: #10141c; outline: 1px solid rgba(242, 244, 248, 0.22); }
+  .item.arena .an { min-width: 0; font-size: clamp(15px, 1.35vw, 17px); line-height: 1.15; }
+  .item.arena .an small { display: block; text-align: left; margin-top: 3px; }
+  .item.arena em { justify-self: start; font-style: normal; font-family: var(--body); font-weight: 600; font-size: 12px; letter-spacing: 0.12em; color: var(--muted); border: 1px solid rgba(242, 244, 248, 0.25); padding: 2px 7px 1px; white-space: nowrap; }
+  .item.arena.here em { color: var(--ink); background: var(--good); border-color: var(--good); }
+  .item.arena.sel:not(.here) em { color: #fff; border-color: rgba(255, 255, 255, 0.7); }
+  .card { background: rgba(8, 11, 18, 0.84); border-top: 3px solid var(--blue); padding: 14px 18px 14px; }
+  .card .shots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+  .card .shots img { display: block; width: 100%; aspect-ratio: 2 / 1; object-fit: cover; background: #10141c; }
+  .card h3 { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; margin: 0 0 10px; font-family: var(--display); font-weight: 400; font-size: clamp(20px, 2.1vw, 27px); letter-spacing: 0.06em; }
+  .card .sw { display: inline-flex; align-items: center; gap: 6px; font-family: var(--body); font-weight: 600; font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+  .card .sw i { width: 15px; height: 15px; outline: 1px solid rgba(242, 244, 248, 0.5); }
+  .facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px 16px; margin: 0 0 12px; padding: 10px 0 9px; border-top: 1px solid rgba(242, 244, 248, 0.16); border-bottom: 1px solid rgba(242, 244, 248, 0.16); }
+  .facts dt { font-size: 12px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
+  .facts dd { margin: 1px 0 0; font-size: 16px; line-height: 1.2; color: var(--chalk); }
+  .card h4 { margin: 9px 0 2px; font-family: var(--body); font-weight: 600; font-size: 13px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--blue-bright); }
+  .screen .card p { margin: 0; color: #c9d1e0; text-transform: none; letter-spacing: 0.01em; font-size: 16px; line-height: 1.34; }
+  .menu[data-screen="arenas"] .venue { display: none; }
+  .menu[data-screen="arenas"] .screen h2 { margin-bottom: 12px; }
+  @media (max-width: 1100px) { .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 860px) { .arenas { grid-template-columns: 1fr; gap: 14px; } }
 
   .title { margin: 0 0 clamp(22px, 5vh, 44px); font-weight: 400; width: max-content; max-width: 100%; }
   .title span { display: block; }
@@ -169,7 +196,7 @@
 <canvas id="game" tabindex="0"></canvas>
 <div class="hud" id="hud">
   <div class="hud-top">
-    <div class="mark">ORLANDO ORBITERS<small>Orbiters Arena &middot; <span id="modeName">shootaround</span></small></div>
+    <div class="mark">ORLANDO ORBITERS<small><span data-venue="name">Launchpad Arena</span> &middot; <span id="modeName">shootaround</span></small></div>
     <div class="score" id="score" hidden>
       <div class="sc"><small>You</small><b id="scPts">0</b></div>
       <div class="sc-mid" id="scMid">To 11</div>
@@ -227,8 +254,9 @@
 
     <div class="screen" data-name="main" hidden>
       <div class="items">
-        <div class="item" role="menuitem" data-act="play">Shootaround<small>Orbiters Arena</small></div>
+        <div class="item" role="menuitem" data-act="play">Shootaround<small>Get loose</small></div>
         <div class="item" role="menuitem" data-act="versus">1 v 1<small>Beat your man</small></div>
+        <div class="item" role="menuitem" data-act="arenas">Arenas<small data-venue="name">Launchpad Arena</small></div>
         <div class="item" role="menuitem" data-act="controls">Controls</div>
         <div class="item" role="menuitem" data-act="settings">Settings</div>
       </div>
@@ -241,6 +269,16 @@
         <div class="item" role="menuitem" data-act="to11">Game to 11<small>1s and 2s</small></div>
         <div class="item" role="menuitem" data-act="free">Unlimited<small>Play until you&rsquo;re done</small></div>
         <div class="item gap" role="menuitem" data-act="back">Back</div>
+      </div>
+    </div>
+
+    <div class="screen" data-name="arenas" hidden>
+      <h2>Arenas</h2>
+      <div class="arenas">
+        <div class="items" id="arenaList">
+          <div class="item gap" role="menuitem" data-act="back">Back</div>
+        </div>
+        <div class="card" id="arenaCard" aria-live="polite"></div>
       </div>
     </div>
 
@@ -308,7 +346,7 @@
       <div class="row kb"><span><kbd>&uarr;</kbd><kbd>&darr;</kbd>Move</span><span class="p-change"><kbd>&larr;</kbd><kbd>&rarr;</kbd>Change</span><span><kbd>Enter</kbd>Select</span><span class="p-back"><kbd>Esc</kbd>Back</span></div>
       <div class="row gp"><span><kbd>D-pad</kbd>Move</span><span class="p-change"><kbd>&larr;</kbd><kbd>&rarr;</kbd>Change</span><span><kbd>A</kbd><kbd>&#10005;</kbd>Select</span><span class="p-back"><kbd>B</kbd><kbd>&#9675;</kbd>Back</span></div>
     </div>
-    <div class="venue">Orbiters Arena &middot; Orlando</div>
+    <div class="venue" data-venue="full">Launchpad Arena &middot; Orlando</div>
   </div>
 </div>
 <script type="module" src="/src/main.js"></script>

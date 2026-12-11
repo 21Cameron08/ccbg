@@ -348,7 +348,7 @@ def signs_texture():
     # 0: padded wall in front of the lower bowl
     strip(0, blue, [("ORLANDO", G, white, 0), "logo", ("ORBITERS", G, white, 0), "logo"], edge=black)
     # 1: upper deck fascia ribbon (emissive)
-    strip(1, black, [("ORBITERS ARENA", G, c255(BLUE_LIGHT), 0), "logo", ("GO ORBITERS", G, white, 0), "logo"], edge=blue)
+    strip(1, black, [("LAUNCHPAD ARENA", G, c255(BLUE_LIGHT), 0), "logo", ("GO ORBITERS", G, white, 0), "logo"], edge=blue)
     # 2: scorer's table LED (emissive)
     strip(2, blue, ["logo", ("ORLANDO ORBITERS", G, white, 0), "logo", ("ORLANDO ORBITERS", G, white, 0)], edge=white)
     # 3: end wall band
@@ -358,12 +358,12 @@ def signs_texture():
 
 BANNERS = [
     ("CONFERENCE", "CHAMPIONS", "1974"), ("CONFERENCE", "CHAMPIONS", "1981"),
-    ("NCAA", "SWEET 16", "1988"), ("NCAA", "ELITE EIGHT", "1993"),
-    ("NCAA", "FINAL FOUR", "1996"), ("CONFERENCE", "CHAMPIONS", "2004"),
+    ("NATIONAL", "SWEET 16", "1988"), ("NATIONAL", "ELITE EIGHT", "1993"),
+    ("NATIONAL", "FINAL FOUR", "1996"), ("CONFERENCE", "CHAMPIONS", "2004"),
     ("TOURNAMENT", "CHAMPIONS", "2011"), ("CONFERENCE", "CHAMPIONS", "2019"),
     ("RETIRED", "23", ""), ("RETIRED", "11", ""), ("RETIRED", "34", ""), ("RETIRED", "5", ""),
-    ("NCAA", "TOURNAMENT", "2015"), ("NCAA", "TOURNAMENT", "2022"),
-    ("NIT", "CHAMPIONS", "1967"), ("REGULAR SEASON", "CHAMPIONS", "2024"),
+    ("NATIONAL", "TOURNAMENT", "2015"), ("NATIONAL", "TOURNAMENT", "2022"),
+    ("INVITATIONAL", "CHAMPIONS", "1967"), ("REGULAR SEASON", "CHAMPIONS", "2024"),
 ]
 
 

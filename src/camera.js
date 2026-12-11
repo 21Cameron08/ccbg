@@ -16,14 +16,14 @@ export const CAMERAS = {
     label: 'Broadcast',
     fov: 23,
     basis(side, right, forward) { right.set(1, 0, 0); forward.set(0, 0, -1); },
-    place(s, spread, yaw, aspect, pos, look) {
+    place(s, spread, yaw, aspect, pos, look, v) {
       const x = clamp(s.x, -14.5, 14.5);
-      pos.set(x * 0.7, 8.0, 20.5 + s.z * 0.14);
-      look.set(x * 0.97, 1.0 + Math.min(spread, 9) * 0.1, s.z * 0.72 - 0.2);
+      pos.set(x * 0.7, v.h, v.d + s.z * v.dz);
+      look.set(x * 0.97, v.lookY + Math.min(spread, 9) * 0.1, s.z * 0.72 - 0.2);
       // wide enough for shooter and hoop, whatever the screen shape
-      const half = Math.atan((spread / 2 + 2.4) / 22);
+      const half = Math.atan((spread / 2 + 2.4) / v.dist);
       const need = 2 * Math.atan(Math.tan(half) / aspect) * 180 / Math.PI;
-      return clamp(Math.max(23 + Math.max(spread - 6, 0) * 0.8, need), 23, 40);
+      return clamp(Math.max(v.fov + Math.max(spread - 6, 0) * 0.8 * v.fov / 23, need), v.fov, v.fovMax);
     },
   },
   court: {
@@ -52,6 +52,14 @@ export class GameCamera {
     this.right = new THREE.Vector3(1, 0, 0);
     this.forward = new THREE.Vector3(0, 0, -1);
     this.subject = { x: 0, z: 0 };
+    // where the sideline camera sits in this building (a small gym puts it closer and lower)
+    this.venue = { h: 8.0, d: 20.5, dz: 0.14, dist: 22, fov: 23, fovMax: 40, lookY: 1.0 };
+  }
+
+  /** Move the cameras into another building. */
+  setVenue(v) {
+    Object.assign(this.venue, v);
+    this.snap = true;
   }
 
   get def() { return CAMERAS[this.mode]; }
@@ -85,7 +93,7 @@ export class GameCamera {
     const s = this.subject;
     s.x = lerp(player.pos.x, f.x, f.w);
     s.z = lerp(player.pos.z, f.z, f.w);
-    const fovT = d.place(s, f.spread * f.w, this.yaw, this.camera.aspect, _p, _t);
+    const fovT = d.place(s, f.spread * f.w, this.yaw, this.camera.aspect, _p, _t, this.venue);
     const a = this.snap ? 1 : damp(4.2, dt);
     const b = this.snap ? 1 : damp(6.5, dt);
     this.snap = false;

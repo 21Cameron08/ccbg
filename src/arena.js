@@ -2,15 +2,18 @@ import * as THREE from 'three';
 import { Net } from './net.js';
 import { HOOPS } from './ballphys.js';
 
-const SEAT_COLORS = [
-  new THREE.Color('#1b55c0'),   // lower bowl: Orbiters blue
-  new THREE.Color('#22252c'),   // balcony: charcoal
-];
-
-/** Turn the exported arena scene into a lit, game-ready set. */
-export function setupArena(scene, renderer, arena, seats) {
+/**
+ * Turn an exported arena scene into a lit, game-ready set. Everything that belongs to the
+ * building (shell, seats, its lights) hangs off one group, so a building can be swapped out whole.
+ * look: the arena's lighting and colours (see arenas.js).
+ */
+export function setupArena(scene, renderer, arena, seats, look) {
+  const group = new THREE.Group();
+  group.name = 'Arena';
+  scene.add(group);
   const root = arena.scene;
-  scene.add(root);
+  group.add(root);
+  const SEAT_COLORS = look.seatColors.map((c) => new THREE.Color(c));
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   let seatProto = null;
   const nets = [];
@@ -23,9 +26,9 @@ export function setupArena(scene, renderer, arena, seats) {
         if (m[key]) m[key].anisotropy = maxAniso;
       }
       if (m.name === 'CourtWood') {
-        m.roughness = 0.3;
+        m.roughness = look.court[0];
         m.metalness = 0.0;
-        m.envMapIntensity = 1.15;
+        m.envMapIntensity = look.court[1];
       }
       if (m.name === 'BackboardGlass' || m.name === 'Net') {
         m.transparent = true;
@@ -71,14 +74,14 @@ export function setupArena(scene, renderer, arena, seats) {
     mesh.instanceColor.needsUpdate = true;
     mesh.frustumCulled = false;
     mesh.name = 'Seats';
-    scene.add(mesh);
+    group.add(mesh);
   }
 
-  // ---- lighting: bright, even house lights with one crisp overhead key
-  const hemi = new THREE.HemisphereLight(0xe6edff, 0x58412c, 1.25);
-  scene.add(hemi);
-  const key = new THREE.DirectionalLight(0xfff4e2, 2.3);
-  key.position.set(-5, 26, 7);
+  // ---- lighting: even house lights with one crisp overhead key
+  const hemi = new THREE.HemisphereLight(look.hemi[0], look.hemi[1], look.hemi[2]);
+  group.add(hemi);
+  const key = new THREE.DirectionalLight(look.key[0], look.key[1]);
+  key.position.set(...look.key[2]);
   key.target.position.set(0, 0, 0);
   key.castShadow = true;
   key.shadow.mapSize.set(4096, 4096);
@@ -87,29 +90,33 @@ export function setupArena(scene, renderer, arena, seats) {
   key.shadow.bias = -0.0004;
   key.shadow.normalBias = 0.02;
   key.shadow.radius = 3.5;
-  scene.add(key, key.target);
-  const fillA = new THREE.DirectionalLight(0xdfe8ff, 0.75);
-  fillA.position.set(14, 18, -16);
-  const fillB = new THREE.DirectionalLight(0xfff0dc, 0.55);
-  fillB.position.set(-16, 14, 18);
-  scene.add(fillA, fillB);
+  group.add(key, key.target);
+  for (const [color, power, pos] of look.fills) {
+    const fill = new THREE.DirectionalLight(color, power);
+    fill.position.set(...pos);
+    group.add(fill);
+  }
 
-  // hanging nets that react to the ball
-  const source = nets[0] || null;
+  // the modelled nets only lend their mesh to the cloth ones
   nets.forEach((n) => { n.visible = false; });
-  const cloth = HOOPS.map((h) => {
+  return { group, key, netSource: nets[0] || null, env: null };
+}
+
+/** Hanging nets that react to the ball: one pair serves every building. */
+export function makeNets(scene, source) {
+  return HOOPS.map((h) => {
     const net = new Net(h.cx, h.cz, source);
     scene.add(net.mesh);
     return net;
   });
 
-  return { nets: cloth, key };
 }
 
 /** Bake the arena into an environment map so the hardwood and ball pick up its glow. */
 export function bakeEnvironment(scene, renderer, hide = []) {
   const vis = hide.map((o) => o.visible);
   hide.forEach((o) => { o.visible = false; });
+  scene.environment = null;
   const rt = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType });
   const cam = new THREE.CubeCamera(0.3, 120, rt);
   cam.position.set(0, 2.2, 0);
@@ -121,7 +128,6 @@ export function bakeEnvironment(scene, renderer, hide = []) {
   pmrem.dispose();
   rt.dispose();
   scene.environment = env;
-  scene.environmentIntensity = 0.55;
   hide.forEach((o, i) => { o.visible = vis[i]; });
   return env;
 }

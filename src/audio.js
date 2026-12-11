@@ -3,6 +3,15 @@ export class GameAudio {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.room = { sec: 1.6, wet: 0.22 };
+  }
+
+  /** The room you are in: a big arena rings long and thin, a brick gym short and close. */
+  setRoom(room) {
+    this.room = room;
+    if (!this.ctx) return;
+    this.verb.buffer = this._impulse(room.sec);
+    this.wet.gain.value = room.wet;
   }
 
   /** Must be called from a user gesture. */
@@ -15,9 +24,9 @@ export class GameAudio {
       this.master.gain.value = this.muted ? 0 : 0.9;
       // a touch of gym reverb
       this.verb = this.ctx.createConvolver();
-      this.verb.buffer = this._impulse(1.6);
-      const wet = this.ctx.createGain();
-      wet.gain.value = 0.22;
+      this.verb.buffer = this._impulse(this.room.sec);
+      const wet = this.wet = this.ctx.createGain();
+      wet.gain.value = this.room.wet;
       this.master.connect(this.ctx.destination);
       this.master.connect(this.verb);
       this.verb.connect(wet);
