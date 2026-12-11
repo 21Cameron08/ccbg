@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Orbiters basketball</title>
+<meta name="claude:search" content="A 3D college basketball game prototype set in Orbiters Arena, the blue and black home gym of the Orlando Orbiters. You run a player around the court and dribble the ball with keyboard, gamepad or touch, from a broadcast or on-court camera. Early build: movement and dribbling only, no shooting yet.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Graduate&family=Barlow+Condensed:wght@500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    /* one visual world: arena at night. HUD floats over the 3D scene. */
+    --ink: #07090d;
+    --panel: rgba(8, 11, 18, 0.72);
+    --blue: #1e63d8;
+    --blue-bright: #5c9bff;
+    --chalk: #f2f4f8;
+    --muted: #9aa6bd;
+    --display: "Graduate", "Rockwell", "Courier New", serif;
+    --body: "Barlow Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: var(--ink); color: var(--chalk); overflow: hidden; }
+  body { font-family: var(--body); font-size: 17px; letter-spacing: 0.02em; -webkit-user-select: none; user-select: none; touch-action: none; }
+  canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+
+  .hud { position: fixed; inset: 0; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; padding: 16px; }
+  .hud-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .mark { font-family: var(--display); font-size: 15px; letter-spacing: 0.12em; padding: 7px 12px 6px; background: var(--panel); border-left: 4px solid var(--blue); }
+  .mark small { display: block; font-family: var(--body); font-size: 13px; letter-spacing: 0.08em; color: var(--muted); text-transform: uppercase; }
+  .cam { font-size: 14px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); padding: 7px 12px; background: var(--panel); }
+  .cam b { color: var(--chalk); font-weight: 600; }
+  .keys { align-self: center; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 18px; padding: 9px 16px; background: var(--panel); transition: opacity 0.8s; }
+  .keys.dim { opacity: 0; }
+  .keys span { white-space: nowrap; color: var(--muted); text-transform: uppercase; font-size: 14px; letter-spacing: 0.08em; }
+  kbd { font-family: var(--body); font-weight: 600; font-size: 14px; color: var(--chalk); border: 1px solid rgba(242, 244, 248, 0.35); border-radius: 3px; padding: 1px 6px; margin-right: 4px; }
+
+  .gate { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px; text-align: center;
+    background: radial-gradient(ellipse at 50% 38%, rgba(30, 99, 216, 0.34), rgba(7, 9, 13, 0.92) 62%), var(--ink); transition: opacity 0.5s; }
+  .gate.live { background: radial-gradient(ellipse at 50% 40%, rgba(7, 9, 13, 0.25), rgba(7, 9, 13, 0.78) 70%); }
+  .gate.gone { opacity: 0; pointer-events: none; }
+  .gate h1 { font-family: var(--display); font-weight: 400; font-size: clamp(34px, 7vw, 76px); line-height: 1; margin: 0; letter-spacing: 0.06em; text-wrap: balance; text-shadow: 0 3px 0 #000, 0 0 40px rgba(30, 99, 216, 0.8); }
+  .gate h1 span { display: block; font-size: 0.36em; letter-spacing: 0.42em; color: var(--blue-bright); margin-bottom: 0.5em; text-shadow: none; }
+  .gate p { margin: 0; color: var(--muted); text-transform: uppercase; letter-spacing: 0.14em; font-size: 15px; }
+  .bar { width: min(320px, 70vw); height: 4px; background: rgba(242, 244, 248, 0.14); }
+  .bar i { display: block; height: 100%; width: 0; background: var(--blue-bright); transition: width 0.2s; }
+  button.go { font-family: var(--display); font-size: 20px; letter-spacing: 0.16em; color: var(--chalk); background: var(--blue); border: 0; padding: 14px 34px 12px; cursor: pointer; box-shadow: 0 4px 0 #0a2c6b; }
+  button.go:hover { background: #2a72ee; }
+  button.go:focus-visible { outline: 3px solid var(--chalk); outline-offset: 3px; }
+  button.go[hidden] { display: none; }
+
+  .stick { position: fixed; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; border: 2px solid rgba(242, 244, 248, 0.35); background: rgba(8, 11, 18, 0.3); display: none; pointer-events: none; }
+  .stick i { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; background: rgba(92, 155, 255, 0.75); }
+  .turbo { position: fixed; right: 22px; bottom: 26px; width: 92px; height: 92px; border-radius: 50%; border: 2px solid rgba(242, 244, 248, 0.4); background: rgba(8, 11, 18, 0.45); color: var(--chalk); font-family: var(--display); font-size: 13px; letter-spacing: 0.1em; display: none; align-items: center; justify-content: center; }
+  .turbo.on { background: rgba(30, 99, 216, 0.8); }
+  .touch .turbo { display: flex; }
+  .touch .keys { display: none; }
+  @media (prefers-reduced-motion: reduce) { .gate, .keys, .bar i { transition: none; } }
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0"></canvas>
+<div class="hud" id="hud">
+  <div class="hud-top">
+    <div class="mark">ORLANDO ORBITERS<small>Orbiters Arena &middot; shootaround</small></div>
+    <div class="cam">Camera <b id="camName">Broadcast</b></div>
+  </div>
+  <div class="keys" id="keys">
+    <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>Move</span>
+    <span><kbd>Shift</kbd>Sprint</span>
+    <span><kbd>C</kbd>Camera</span>
+    <span><kbd>M</kbd>Sound</span>
+  </div>
+</div>
+<div class="stick" id="stick"><i></i></div>
+<div class="turbo" id="turbo">SPRINT</div>
+<div class="gate" id="gate">
+  <h1><span>Orlando</span>Orbiters</h1>
+  <p id="status">Opening the gym</p>
+  <div class="bar" id="bar"><i></i></div>
+  <button class="go" id="go" hidden>Take the floor</button>
+</div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

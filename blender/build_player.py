@@ -1,0 +1,530 @@
+"""Orlando Orbiters player: rigged, skinned body with painted uniform textures.
+
+The mesh is lofted from elliptical rings so skin weights and UVs are analytic.
+Animation is procedural in the game, so only the bind pose is exported.
+"""
+import math
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bpy
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
+
+import lib
+from lib import Loft, MeshBuilder
+
+# ------------------------------------------------------------------ look ---
+SKIN = "#8a583c"
+SKIN_DARK = "#6d432c"
+HAIR = "#17120f"
+BLUE = "#1257c9"
+BLUE_DARK = "#0c3d92"
+BLACK = "#0d0e12"
+WHITE = "#f4f5f7"
+NUMBER = "8"
+
+# ---------------------------------------------------------------- joints ---
+ARM_OUT = math.radians(13)
+UPPER, FORE, HAND = 0.31, 0.275, 0.19
+SHOULDER = np.array([0.205, 0.0, 1.540])
+ARM_DIR = np.array([math.sin(ARM_OUT), 0.0, -math.cos(ARM_OUT)])
+ELBOW = SHOULDER + ARM_DIR * UPPER
+WRIST = ELBOW + ARM_DIR * FORE
+HAND_TIP = WRIST + ARM_DIR * HAND
+HIP = np.array([0.105, 0.0, 0.99])
+KNEE = np.array([0.105, -0.006, 0.53])
+ANKLE = np.array([0.105, 0.0, 0.095])
+BALL_OF_FOOT = np.array([0.105, -0.135, 0.022])
+TOE_TIP = np.array([0.105, -0.228, 0.022])
+
+BONES = [
+    # name, head, tail, parent
+    ("pelvis", (0, 0, 1.00), (0, 0, 1.12), None),
+    ("spine", (0, 0, 1.12), (0, 0, 1.30), "pelvis"),
+    ("chest", (0, 0, 1.30), (0, -0.004, 1.605), "spine"),
+    ("neck", (0, -0.004, 1.605), (0, -0.012, 1.695), "chest"),
+    ("head", (0, -0.012, 1.695), (0, -0.012, 1.935), "neck"),
+]
+for side, sx in (("L", 1), ("R", -1)):
+    m = lambda p: (float(p[0]) * sx, float(p[1]), float(p[2]))
+    BONES += [
+        (f"clavicle_{side}", m((0.035, 0, 1.535)), m(SHOULDER), "chest"),
+        (f"upperarm_{side}", m(SHOULDER), m(ELBOW), f"clavicle_{side}"),
+        (f"forearm_{side}", m(ELBOW), m(WRIST), f"upperarm_{side}"),
+        (f"hand_{side}", m(WRIST), m(HAND_TIP), f"forearm_{side}"),
+        (f"thigh_{side}", m(HIP), m(KNEE), "pelvis"),
+        (f"shin_{side}", m(KNEE), m(ANKLE), f"thigh_{side}"),
+        (f"foot_{side}", m(ANKLE), m(BALL_OF_FOOT), f"shin_{side}"),
+        (f"toe_{side}", m(BALL_OF_FOOT), m(TOE_TIP), f"foot_{side}"),
+    ]
+
+M_SKIN, M_JERSEY, M_SHORTS, M_HEAD, M_SOCK, M_SHOE, M_SOLE, M_SHOE_TRIM = range(8)
+
+
+def smoothstep(e0, e1, x):
+    t = np.clip((x - e0) / (e1 - e0), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+# ----------------------------------------------------------------- lofts ---
+def torso_loft():
+    K = lambda z, a, bf, bb, w, p=2.3, cy=0.0: dict(c=(0, cy, z), a=a, bf=bf, bb=bb, p=p, w=w)
+    keys = [
+        K(0.90, 0.150, 0.100, 0.112, {"pelvis": 1}),
+        K(1.00, 0.166, 0.108, 0.112, {"pelvis": 1}),
+        K(1.09, 0.158, 0.106, 0.108, {"pelvis": 0.5, "spine": 0.5}),
+        K(1.20, 0.164, 0.110, 0.104, {"spine": 1}),
+        K(1.32, 0.182, 0.122, 0.108, {"spine": 0.45, "chest": 0.55}),
+        K(1.43, 0.198, 0.124, 0.114, {"chest": 1}, 2.4),
+        K(1.51, 0.205, 0.116, 0.116, {"chest": 1}, 2.7),
+        K(1.555, 0.203, 0.100, 0.106, {"chest": 1}, 2.9),
+        K(1.588, 0.180, 0.082, 0.094, {"chest": 1}, 2.8),
+        K(1.612, 0.136, 0.070, 0.084, {"chest": 0.8, "neck": 0.2}, 2.4, -0.002),
+        K(1.636, 0.090, 0.064, 0.074, {"chest": 0.3, "neck": 0.7}, 2.1, -0.005),
+        K(1.668, 0.066, 0.061, 0.066, {"neck": 1}, 2.0, -0.010),
+        K(1.745, 0.060, 0.057, 0.061, {"neck": 0.4, "head": 0.6}, 2.0, -0.014),
+    ]
+    return Loft(keys, segs=36, sub=5)
+
+
+def head_loft():
+    K = lambda z, a, bf, bb, cy, p=2.15: dict(c=(0, cy, z), a=a, bf=bf, bb=bb, p=p, w={"head": 1})
+    keys = [
+        K(1.690, 0.026, 0.034, 0.030, -0.040),
+        K(1.702, 0.050, 0.066, 0.052, -0.032),
+        K(1.735, 0.067, 0.087, 0.076, -0.021),
+        K(1.780, 0.0755, 0.096, 0.092, -0.013),
+        K(1.822, 0.078, 0.097, 0.098, -0.009),
+        K(1.870, 0.0765, 0.093, 0.099, -0.007),
+        K(1.910, 0.061, 0.073, 0.082, -0.004),
+        K(1.931, 0.030, 0.036, 0.042, -0.002),
+    ]
+    return Loft(keys, segs=36, sub=5)
+
+
+def arm_loft():
+    """Left arm, wrist -> shoulder dome."""
+    up = -ARM_DIR
+    def K(dist_from_wrist, a, bf, bb, w):
+        return dict(c=tuple(WRIST + up * dist_from_wrist), a=a, bf=bf, bb=bb, w=w)
+    L = FORE + UPPER
+    keys = [
+        K(-0.012, 0.021, 0.028, 0.028, {"hand_L": 0.6, "forearm_L": 0.4}),
+        K(0.02, 0.0225, 0.029, 0.029, {"forearm_L": 1}),
+        K(0.10, 0.032, 0.036, 0.036, {"forearm_L": 1}),
+        K(0.20, 0.044, 0.048, 0.048, {"forearm_L": 1}),
+        K(FORE - 0.02, 0.039, 0.041, 0.043, {"forearm_L": 0.75, "upperarm_L": 0.25}),
+        K(FORE + 0.03, 0.039, 0.042, 0.043, {"forearm_L": 0.2, "upperarm_L": 0.8}),
+        K(FORE + 0.13, 0.050, 0.057, 0.052, {"upperarm_L": 1}),
+        K(FORE + 0.23, 0.053, 0.057, 0.055, {"upperarm_L": 1}),
+        K(L - 0.020, 0.060, 0.063, 0.060, {"upperarm_L": 1}),
+        K(L + 0.022, 0.052, 0.055, 0.054, {"upperarm_L": 1}),
+        K(L + 0.042, 0.028, 0.032, 0.032, {"upperarm_L": 1}),
+    ]
+    return Loft(keys, segs=18, sub=4)
+
+
+def leg_loft():
+    K = lambda z, a, bf, bb, w, cy=0.0: dict(c=(HIP[0], cy, z), a=a, bf=bf, bb=bb, w=w)
+    keys = [
+        K(0.075, 0.033, 0.040, 0.040, {"shin_L": 1}),
+        K(0.16, 0.036, 0.040, 0.046, {"shin_L": 1}),
+        K(0.29, 0.053, 0.047, 0.072, {"shin_L": 1}),
+        K(0.40, 0.056, 0.050, 0.070, {"shin_L": 1}),
+        K(0.485, 0.050, 0.055, 0.051, {"shin_L": 0.85, "thigh_L": 0.15}, -0.003),
+        K(0.535, 0.053, 0.062, 0.050, {"shin_L": 0.5, "thigh_L": 0.5}, -0.006),
+        K(0.59, 0.057, 0.063, 0.057, {"shin_L": 0.1, "thigh_L": 0.9}, -0.004),
+        K(0.74, 0.078, 0.082, 0.080, {"thigh_L": 1}),
+        K(0.88, 0.082, 0.086, 0.090, {"thigh_L": 1}),
+        K(0.96, 0.074, 0.080, 0.086, {"thigh_L": 1}),
+        K(1.01, 0.050, 0.056, 0.060, {"thigh_L": 0.6, "pelvis": 0.4}),
+    ]
+    return Loft(keys, segs=20, sub=4)
+
+
+def sock_loft():
+    K = lambda z, a, bf, bb: dict(c=(HIP[0], 0, z), a=a + 0.004, bf=bf + 0.004, bb=bb + 0.004, w={"shin_L": 1})
+    keys = [
+        K(0.07, 0.033, 0.040, 0.040),
+        K(0.16, 0.036, 0.040, 0.046),
+        K(0.24, 0.044, 0.043, 0.060),
+        K(0.275, 0.0485, 0.0445, 0.067),
+        K(0.283, 0.046, 0.042, 0.064),
+    ]
+    return Loft(keys, segs=20, sub=3)
+
+
+def shoe_loft():
+    x = HIP[0]
+    K = lambda y, a, up, cz=0.036, p=2.0: dict(c=(x, y, cz), a=a, bb=up, bf=cz, p=p, pf=5.0)
+    keys = [
+        K(0.084, 0.018, 0.030),
+        K(0.070, 0.037, 0.082),
+        K(0.030, 0.044, 0.112, p=2.4),
+        K(-0.025, 0.047, 0.096, p=2.2),
+        K(-0.085, 0.052, 0.056),
+        K(-0.150, 0.054, 0.034),
+        K(-0.200, 0.047, 0.027),
+        K(-0.229, 0.024, 0.016),
+    ]
+    return Loft(keys, segs=20, sub=4)
+
+
+def shorts_upper_loft():
+    K = lambda z, a, bf, bb, p=2.4: dict(c=(0, 0, z), a=a, bf=bf, bb=bb, p=p, w={"pelvis": 1})
+    keys = [
+        K(0.800, 0.090, 0.050, 0.060, 2.4),
+        K(0.822, 0.180, 0.088, 0.100, 3.0),
+        K(0.86, 0.203, 0.100, 0.112, 3.0),
+        K(0.93, 0.200, 0.112, 0.124, 2.8),
+        K(1.00, 0.184, 0.116, 0.124, 2.5),
+        K(1.035, 0.172, 0.115, 0.121, 2.4),
+        K(1.056, 0.170, 0.114, 0.120, 2.4),
+    ]
+    return Loft(keys, segs=36, sub=4)
+
+
+def shorts_leg_loft():
+    cx = HIP[0] + 0.006
+    K = lambda z, a, bf, bb, w: dict(c=(cx, 0, z), a=a, bf=bf, bb=bb, p=2.2, w=w)
+    keys = [
+        K(0.610, 0.104, 0.102, 0.104, {"thigh_L": 1}),
+        K(0.70, 0.103, 0.103, 0.107, {"thigh_L": 1}),
+        K(0.79, 0.100, 0.104, 0.112, {"thigh_L": 1}),
+        K(0.88, 0.094, 0.105, 0.116, {"thigh_L": 0.92, "pelvis": 0.08}),
+        K(0.96, 0.078, 0.098, 0.108, {"thigh_L": 0.6, "pelvis": 0.4}),
+    ]
+    return Loft(keys, segs=24, sub=4)
+
+
+# -------------------------------------------------------------- textures ---
+def ring_circumference(loft, z):
+    i = int(np.argmin(np.abs(loft.c[:, 2] - z)))
+    pts = loft.ring_points(i, np.linspace(0, 1, 200))
+    return float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum())
+
+
+def text_image(txt, fnt, size_px, fill, stroke=0, stroke_fill=None, arch=0.0, spacing=0.0):
+    f = ImageFont.truetype(lib.font(fnt), size_px)
+    pad = stroke + 6
+    widths = [f.getlength(ch) for ch in txt]
+    total = sum(widths) + spacing * (len(txt) - 1)
+    asc, desc = f.getmetrics()
+    h = asc + desc + int(abs(arch)) + pad * 2
+    img = Image.new("RGBA", (int(total) + pad * 2, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    xcur = pad
+    for ch, w in zip(txt, widths):
+        t = ((xcur + w / 2) - img.width / 2) / (img.width / 2)
+        yoff = arch * t * t
+        d.text((xcur, pad + yoff), ch, font=f, fill=fill, stroke_width=stroke, stroke_fill=stroke_fill)
+        xcur += w + spacing
+    return img.crop(img.getbbox())
+
+
+def paste_centered(canvas, img, cx, cy, wrap=True):
+    x, y = int(round(cx - img.width / 2)), int(round(cy - img.height / 2))
+    canvas.alpha_composite(img, (x, y)) if 0 <= x and x + img.width <= canvas.width else None
+    if wrap and (x < 0 or x + img.width > canvas.width):
+        big = Image.new("RGBA", (canvas.width * 3, canvas.height), (0, 0, 0, 0))
+        big.alpha_composite(img, (x + canvas.width, max(y, 0)))
+        for k in range(3):
+            canvas.alpha_composite(big.crop((k * canvas.width, 0, (k + 1) * canvas.width, canvas.height)))
+
+
+def rgb255(h):
+    return tuple(int(round(c * 255)) for c in lib.hex_rgb(h))
+
+
+def paint_jersey(loft):
+    S = 2048
+    img = Image.new("RGBA", (S, S), rgb255(BLUE) + (255,))
+    d = ImageDraw.Draw(img)
+    row = lambda z: (1 - float(np.interp(z, loft.c[:, 2], loft.v))) * S
+    # subtle vertical gradient / mesh sheen
+    # side panels
+    for uc in (0.25, 0.75):
+        x0, x1 = (uc - 0.050) * S, (uc + 0.050) * S
+        d.rectangle([x0, 0, x1, S], fill=rgb255(BLACK))
+        for xe in (x0, x1):
+            d.rectangle([xe - 5, 0, xe + 5, S], fill=rgb255(WHITE))
+    px_per_m_y = S / loft.length
+
+    def place(txt, fnt, z, u, fill, width_m=None, height_m=None, stroke=0, stroke_fill=None, arch=0.0, spacing=0.0):
+        """Draw text centred at (u, z); size given as real-world width or height in metres."""
+        vv = float(np.interp(z, loft.c[:, 2], loft.v))
+        du = 0.16
+        chord = loft.surface(np.array([u - du / 2, u + du / 2]), np.array([vv, vv]))
+        px_per_m_x = S * du / float(np.linalg.norm(chord[1] - chord[0]))
+        base = 300
+        ti = text_image(txt, fnt, base, fill, stroke, stroke_fill, arch * base, spacing * base)
+        if width_m is not None:
+            wpx = width_m * px_per_m_x
+            hpx = wpx / px_per_m_x * (ti.height / ti.width) * px_per_m_y
+        else:
+            hpx = height_m * px_per_m_y
+            wpx = hpx / px_per_m_y * (ti.width / ti.height) * px_per_m_x
+        ti = ti.resize((max(int(wpx), 1), max(int(hpx), 1)), Image.LANCZOS)
+        paste_centered(img, ti, u * S, row(z))
+
+    place("ORBITERS", "Graduate-Regular.ttf", 1.458, 0.5, rgb255(WHITE), width_m=0.215, stroke=16, stroke_fill=rgb255(BLACK), arch=-0.10, spacing=0.03)
+    place(NUMBER, "Anton-Regular.ttf", 1.315, 0.5, rgb255(WHITE), height_m=0.19, stroke=14, stroke_fill=rgb255(BLACK))
+    place("ORLANDO", "Graduate-Regular.ttf", 1.505, 0.0, rgb255(WHITE), width_m=0.20, stroke=16, stroke_fill=rgb255(BLACK), spacing=0.04)
+    place(NUMBER, "Anton-Regular.ttf", 1.35, 0.0, rgb255(WHITE), height_m=0.235, stroke=14, stroke_fill=rgb255(BLACK))
+
+    arr = np.asarray(img, dtype=np.float32)[..., :3] / 255.0
+    u = (np.arange(S) + 0.5) / S
+    v = 1 - (np.arange(S) + 0.5) / S
+    U, V = np.meshgrid(u, v)
+    P = loft.surface(U, V)
+    x, y, z = P[..., 0], P[..., 1], P[..., 2]
+    ax = np.abs(x)
+    # neck opening (signed distance-ish, metres; negative = skin)
+    zn_front = 1.545 + 0.085 * (ax / 0.090) ** 2
+    zn_back = 1.600 + 0.030 * (ax / 0.090) ** 2
+    zn = zn_front + (zn_back - zn_front) * smoothstep(-0.02, 0.02, y)
+    d_neck = (zn - z) * 0.8
+    # arm holes
+    ell = np.sqrt((y / 0.110) ** 2 + ((z - 1.490) / 0.140) ** 2)
+    d_arm = np.maximum(0.138 - ax, (ell - 1) * 0.11)
+    dist = np.minimum(d_neck, d_arm)
+    skin = np.array(lib.hex_rgb(SKIN))
+    white = np.array(lib.hex_rgb(WHITE))
+    black = np.array(lib.hex_rgb(BLACK))
+    # fabric shading: soft darkening under the chest and at the sides
+    fabric = 0.93 + 0.07 * np.cos((U - 0.5) * 2 * math.pi * 2)
+    arr = arr * fabric[..., None]
+    trim = (dist >= 0) & (dist < 0.013)
+    pipe = (dist >= 0.013) & (dist < 0.017)
+    arr[trim] = black
+    arr[pipe] = white
+    arr[dist < 0] = skin
+    out = Image.fromarray((np.clip(arr, 0, 1) * 255).astype(np.uint8)).resize((1024, 1024), Image.LANCZOS)
+    return lib.save_pil(out, "player_jersey.png")
+
+
+def paint_head(loft):
+    S = 1024
+    u = (np.arange(S) + 0.5) / S
+    v = 1 - (np.arange(S) + 0.5) / S
+    U, V = np.meshgrid(u, v)
+    P = loft.surface(U, V)
+    x, y, z = P[..., 0], P[..., 1], P[..., 2]
+    ax = np.abs(x)
+    skin = np.array(lib.hex_rgb(SKIN))
+    arr = np.broadcast_to(skin, (S, S, 3)).copy()
+    front = y < -0.045
+    # soft shading: darker under the jaw and around the eye sockets
+    shade = 1 - 0.10 * smoothstep(1.725, 1.695, z)
+    sock = np.exp(-(((ax - 0.032) / 0.024) ** 2 + ((z - 1.816) / 0.014) ** 2))
+    shade -= 0.10 * sock * front
+    arr *= shade[..., None]
+    # mouth
+    mz = 1.7405 - 0.0035 * (x / 0.026) ** 2
+    lips = (ax < 0.027) & (np.abs(z - mz) < 0.0052 * (1 - (ax / 0.03) ** 2)) & front
+    arr[lips] = np.array(lib.hex_rgb("#6b3a30"))
+    mouth = (ax < 0.024) & (np.abs(z - mz) < 0.0013) & front
+    arr[mouth] = np.array(lib.hex_rgb("#2a1512"))
+    # eyes
+    ex, ez = 0.0315, 1.8135
+    e = ((ax - ex) / 0.0135) ** 2 + ((z - ez) / 0.0062) ** 2
+    arr[(e < 1.35) & front] = np.array(lib.hex_rgb("#3a2218"))       # lid line
+    arr[(e < 1.0) & front] = np.array(lib.hex_rgb("#efe9e2"))
+    iris = ((ax - ex) / 0.0062) ** 2 + ((z - ez) / 0.0062) ** 2
+    arr[(iris < 1.0) & (e < 1.0) & front] = np.array(lib.hex_rgb("#2b1a10"))
+    arr[(iris < 0.22) & (e < 1.0) & front] = np.array(lib.hex_rgb("#050404"))
+    # brows
+    bz = 1.8305 + 0.0035 * (1 - ((ax - 0.032) / 0.02) ** 2)
+    brow = (ax > 0.012) & (ax < 0.053) & (np.abs(z - bz) < 0.0034 * (1 - 0.5 * smoothstep(0.03, 0.053, ax))) & front
+    arr[brow] = np.array(lib.hex_rgb(HAIR))
+    # hair with a faded edge
+    phi = np.degrees(np.abs(np.arctan2(x, -(y + 0.009))))
+    line = np.interp(phi, [0, 35, 55, 72, 100, 135, 180], [1.884, 1.880, 1.858, 1.826, 1.806, 1.752, 1.742])
+    fade = np.interp(phi, [0, 45, 70, 180], [0.004, 0.006, 0.030, 0.034])
+    hair_a = smoothstep(line - fade, line + 0.004, z)
+    rng = np.random.default_rng(3)
+    grain = np.asarray(Image.fromarray((rng.random((S, S)) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.2)), dtype=np.float32) / 255
+    hair = np.array(lib.hex_rgb(HAIR))[None, None, :] * (0.75 + 0.6 * grain[..., None])
+    arr = arr * (1 - hair_a[..., None]) + hair * hair_a[..., None]
+    out = Image.fromarray((np.clip(arr, 0, 1) * 255).astype(np.uint8)).resize((512, 512), Image.LANCZOS)
+    return lib.save_pil(out, "player_head.png")
+
+
+def paint_shorts():
+    S = 512
+    img = Image.new("RGB", (S, S), rgb255(BLUE))
+    d = ImageDraw.Draw(img)
+
+    def stripe(uc, y0, y1):
+        x0, x1 = (uc - 0.085) * S, (uc + 0.085) * S
+        d.rectangle([x0, y0, x1, y1], fill=rgb255(BLACK))
+        for xe in (x0, x1):
+            d.rectangle([xe - 3, y0, xe + 3, y1], fill=rgb255(WHITE))
+    # lower half of the texture (image rows S/2..S) = leg tubes; upper half = hips
+    stripe(0.75, S // 2, S)
+    stripe(0.25, 0, S // 2)
+    stripe(0.75, 0, S // 2)
+    # hem trim on the legs
+    d.rectangle([0, S - 26, S, S], fill=rgb255(BLACK))
+    d.rectangle([0, S - 32, S, S - 26], fill=rgb255(WHITE))
+    # waistband
+    d.rectangle([0, 0, S, 30], fill=rgb255(BLACK))
+    d.rectangle([0, 30, S, 35], fill=rgb255(WHITE))
+    # small logo on the left leg front
+    f = ImageFont.truetype(lib.font("Graduate-Regular.ttf"), 46)
+    d.text((0.56 * S, S - 110), "O", font=f, fill=rgb255(WHITE), stroke_width=3, stroke_fill=rgb255(BLACK), anchor="mm")
+    return lib.save_pil(img, "player_shorts.png")
+
+
+# ------------------------------------------------------------------ mesh ---
+def build_hand(mb):
+    """Left hand hanging from the wrist, palm facing the body (-X)."""
+    down = ARM_DIR
+    palm_n = np.array([-math.cos(ARM_OUT), 0.0, -math.sin(ARM_OUT)])   # palm normal
+    fwd = np.array([0.0, -1.0, 0.0])
+    W = {"hand_L": 1}
+    P = lambda s, a, b, off=0.0: dict(c=tuple(WRIST + down * s + palm_n * off), a=a, b=b, p=2.6)
+    palm = Loft([
+        P(-0.004, 0.019, 0.027),
+        P(0.030, 0.0165, 0.040, 0.002),
+        P(0.070, 0.0140, 0.045, 0.003),
+        P(0.094, 0.0115, 0.043, 0.004),
+        P(0.102, 0.0070, 0.038, 0.004),
+    ], segs=14, sub=3)
+    palm.add_to(mb, mat=M_SKIN, cap_start=True, cap_end=True, weights=W)
+
+    def finger(base, direction, length, r0, curl):
+        pts, radii = [], []
+        seg = [0.42, 0.32, 0.26]
+        p = np.array(base, dtype=float)
+        dvec = np.array(direction, dtype=float)
+        dvec /= np.linalg.norm(dvec)
+        pts.append(p.copy()); radii.append(r0)
+        ang = 0.0
+        for k, frac in enumerate(seg):
+            ang += curl[k]
+            dd = dvec * math.cos(ang) + palm_n * math.sin(ang)
+            p = p + dd * length * frac
+            pts.append(p.copy()); radii.append(r0 * (0.94 - 0.11 * k))
+        tip = p + dd * r0 * 0.7
+        pts.append(tip); radii.append(r0 * 0.45)
+        keys = [dict(c=tuple(q), a=r, b=r) for q, r in zip(pts, radii)]
+        Loft(keys, segs=8, sub=2).add_to(mb, mat=M_SKIN, cap_start=True, cap_end=True, weights=W)
+
+    knuckle = WRIST + down * 0.092 + palm_n * 0.004
+    spec = [  # y offset, splay, length, radius
+        (-0.032, -0.10, 0.082, 0.0098),
+        (-0.011, -0.03, 0.092, 0.0100),
+        (0.011, 0.04, 0.086, 0.0096),
+        (0.031, 0.12, 0.068, 0.0088),
+    ]
+    for yo, splay, length, r in spec:
+        d0 = down + np.array([0.0, 1.0, 0.0]) * splay
+        finger(knuckle + np.array([0, yo, 0]), d0, length, r, [0.16, 0.30, 0.30])
+    # thumb
+    tbase = WRIST + down * 0.030 + fwd * 0.030 + palm_n * 0.006
+    finger(tbase, down * 0.62 + fwd * 0.62 + palm_n * 0.30, 0.070, 0.0118, [0.05, 0.22, 0.25])
+
+
+def build_body():
+    mb = MeshBuilder()
+    torso = torso_loft()
+
+    def torso_w(p, w):
+        ax = abs(p[0])
+        k = float(smoothstep(0.10, 0.19, ax) * smoothstep(1.46, 1.54, p[2])) * 0.75
+        if k > 0:
+            side = "clavicle_L" if p[0] > 0 else "clavicle_R"
+            w = {b: val * (1 - k) for b, val in w.items()}
+            w[side] = k
+        return w
+    torso.add_to(mb, mat=M_JERSEY, cap_start=True, cap_end=True, weight_fn=torso_w)
+
+    head = head_loft()
+    head.add_to(mb, mat=M_HEAD, cap_start=True, cap_end=True)
+    HW = {"head": 1}
+    # nose
+    N = lambda z, a, bf, cy: dict(c=(0, cy, z), a=a, bf=bf, bb=0.006)
+    Loft([N(1.760, 0.006, 0.004, -0.100), N(1.770, 0.0165, 0.021, -0.101), N(1.786, 0.0125, 0.017, -0.100),
+          N(1.812, 0.0090, 0.009, -0.099), N(1.832, 0.005, 0.004, -0.097)], segs=10, sub=3
+         ).add_to(mb, mat=M_SKIN, cap_start=True, cap_end=True, weights=HW)
+    # ears + limbs (left, then mirrored)
+    sv, sf = mb.mark()
+    E = lambda z, a, b, x, y: dict(c=(x, y, z), a=a, b=b)
+    Loft([E(1.768, 0.004, 0.006, 0.074, 0.000), E(1.782, 0.008, 0.014, 0.079, 0.004),
+          E(1.806, 0.009, 0.019, 0.083, 0.008), E(1.826, 0.007, 0.015, 0.083, 0.010),
+          E(1.836, 0.003, 0.006, 0.080, 0.010)], segs=10, sub=3
+         ).add_to(mb, mat=M_SKIN, cap_start=True, cap_end=True, weights=HW)
+    arm_loft().add_to(mb, mat=M_SKIN, cap_start=True, cap_end=True)
+    build_hand(mb)
+    leg_loft().add_to(mb, mat=M_SKIN, cap_start=True, cap_end=True)
+    sock_loft().add_to(mb, mat=M_SOCK, cap_end=True)
+
+    def shoe_mat(cen, kt):
+        if cen[2] < 0.024:
+            return M_SOLE
+        if cen[1] > -0.01 and cen[2] > 0.098:
+            return M_SHOE_TRIM
+        if cen[1] > 0.062 and cen[2] > 0.03:
+            return M_SHOE_TRIM
+        if cen[1] < -0.185:
+            return M_SHOE_TRIM
+        return M_SHOE
+
+    def shoe_w(p, w):
+        k = float(smoothstep(-0.115, -0.155, p[1]))
+        return {"foot_L": 1 - k, "toe_L": k}
+    shoe_loft().add_to(mb, cap_start=True, cap_end=True, mat_fn=shoe_mat, weight_fn=shoe_w)
+    shorts_leg_loft().add_to(mb, mat=M_SHORTS, uv_rect=(0, 0.0, 1, 0.5))
+    mb.mirror_x(sv, sf)
+    shorts_upper_loft().add_to(mb, mat=M_SHORTS, cap_start=True, uv_rect=(0, 0.5, 1, 1.0))
+
+    mats = [None] * 8
+    mats[M_SKIN] = lib.material("Skin", SKIN, rough=0.58)
+    mats[M_JERSEY] = lib.material("Jersey", "#ffffff", rough=0.72, image=paint_jersey(torso))
+    mats[M_SHORTS] = lib.material("Shorts", "#ffffff", rough=0.72, image=paint_shorts(), double_sided=True)
+    mats[M_HEAD] = lib.material("Head", "#ffffff", rough=0.58, image=paint_head(head))
+    mats[M_SOCK] = lib.material("Socks", WHITE, rough=0.85)
+    mats[M_SHOE] = lib.material("Shoe", "#f1f2f4", rough=0.45)
+    mats[M_SOLE] = lib.material("ShoeSole", BLACK, rough=0.7)
+    mats[M_SHOE_TRIM] = lib.material("ShoeTrim", BLUE, rough=0.4)
+    return mb.build("PlayerBody", mats)
+
+
+def build_rig():
+    arm = bpy.data.armatures.new("PlayerRig")
+    rig = bpy.data.objects.new("PlayerRig", arm)
+    bpy.context.scene.collection.objects.link(rig)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    for name, head, tail, parent in BONES:
+        eb = arm.edit_bones.new(name)
+        eb.head, eb.tail = head, tail
+        eb.roll = 0.0
+        if parent:
+            eb.parent = arm.edit_bones[parent]
+    bpy.ops.object.mode_set(mode="OBJECT")
+    return rig
+
+
+def build():
+    lib.reset_scene()
+    body = build_body()
+    rig = build_rig()
+    body.parent = rig
+    mod = body.modifiers.new("Armature", "ARMATURE")
+    mod.object = rig
+    print("player verts:", len(body.data.vertices), "faces:", len(body.data.polygons))
+    return rig, body
+
+
+if __name__ == "__main__":
+    rig, body = build()
+    lib.export_glb(os.path.join(lib.ASSETS, "player.glb"), skins=True)
+    if "--preview" in sys.argv:
+        out = "/tmp/claude-0/s/336194916490/scratchpad/"
+        lib.render_preview(out + "player_front.png", (0.9, -3.4, 1.25), (0, 0, 1.0), res=(700, 1100), lens=60)
+        lib.render_preview(out + "player_back.png", (-1.4, 3.2, 1.4), (0, 0, 1.0), res=(700, 1100), lens=60)
+        lib.render_preview(out + "player_face.png", (0.45, -1.5, 1.75), (0, 0, 1.56), res=(800, 800), lens=60)

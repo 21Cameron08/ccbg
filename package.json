@@ -1,0 +1,30 @@
+{
+  "name": "ccbg",
+  "version": "1.0.0",
+  "description": "College basketball game - Orlando Orbiters",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "assets": "python blender/build_ball.py && python blender/build_player.py && python blender/build_arena.py"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/21Cameron08/ccbg.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/21Cameron08/ccbg/issues"
+  },
+  "homepage": "https://github.com/21Cameron08/ccbg#readme",
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.2"
+  },
+  "private": true,
+  "type": "module"
+}
