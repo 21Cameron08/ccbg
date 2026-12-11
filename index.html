@@ -34,7 +34,10 @@
   .mark small { display: block; font-family: var(--body); font-size: 13px; letter-spacing: 0.08em; color: var(--muted); text-transform: uppercase; }
   .cam { font-size: 14px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); padding: 7px 12px; background: var(--panel); }
   .cam b { color: var(--chalk); font-weight: 600; }
-  .keys { align-self: center; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 18px; padding: 9px 16px; background: var(--panel); transition: opacity 0.8s; }
+  .keys { align-self: center; max-width: min(1040px, 94vw); padding: 9px 16px; background: var(--panel); transition: opacity 0.8s; }
+  .keys .row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 18px; }
+  .keys .gp, .pad .keys .kb { display: none; }
+  .pad .keys .gp { display: flex; }
   .keys.dim { opacity: 0; }
   .keys span { white-space: nowrap; color: var(--muted); text-transform: uppercase; font-size: 14px; letter-spacing: 0.08em; }
   kbd { font-family: var(--body); font-weight: 600; font-size: 14px; color: var(--chalk); border: 1px solid rgba(242, 244, 248, 0.35); border-radius: 3px; padding: 1px 6px; margin-right: 4px; }
@@ -86,11 +89,28 @@
     <div class="cam">Camera <b id="camName">Broadcast</b></div>
   </div>
   <div class="keys" id="keys">
-    <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>Move</span>
-    <span><kbd>Shift</kbd>Sprint</span>
-    <span><kbd>Space</kbd>Shoot: hold, release at the top</span>
-    <span><kbd>C</kbd>Camera</span>
-    <span><kbd>M</kbd>Sound</span>
+    <div class="row kb">
+      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>Move</span>
+      <span><kbd>Shift</kbd>Sprint</span>
+      <span><kbd>Space</kbd>Shoot: hold, release at the top</span>
+      <span><kbd>J</kbd>Crossover</span>
+      <span><kbd>K</kbd>Between the legs</span>
+      <span><kbd>L</kbd>Behind the back</span>
+      <span><kbd>Q</kbd><kbd>E</kbd>Side step</span>
+      <span><kbd>X</kbd>Step back</span>
+      <span><kbd>C</kbd>Camera</span>
+      <span><kbd>M</kbd>Sound</span>
+    </div>
+    <div class="row gp">
+      <span><kbd>L stick</kbd>Move</span>
+      <span><kbd>RT</kbd>Sprint</span>
+      <span><kbd>X</kbd><kbd>&#9633;</kbd>Shoot: hold, release at the top</span>
+      <span><kbd>R stick</kbd>Flick to the off hand: crossover</span>
+      <span><kbd>R stick</kbd>Back + off hand: between the legs</span>
+      <span><kbd>R stick</kbd>Straight back: behind the back</span>
+      <span><kbd>LT</kbd>+<kbd>R stick</kbd>Side step, step back</span>
+      <span><kbd>Y</kbd>Camera</span>
+    </div>
   </div>
 </div>
 <div class="stick" id="stick"><i></i></div>

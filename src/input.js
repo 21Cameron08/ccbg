@@ -10,10 +10,14 @@ export class Input {
     this.sprint = false;
     this.shoot = false;
     this.usedGamepad = false;
+    this.flick = null;               // right-stick flick this frame: { x, y } unit vector (screen right / up)
+    this.mod = false;                // LT held: flicks become footwork instead of ball moves
+    this._rs = { armed: true, peak: 0, x: 0, y: 0, t: 0 };
     target.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       this.keys.add(e.code);
       this.pressed.add(e.code);
+      if (/^Key|^Arrow|^Space|^Shift/.test(e.code)) this.usedGamepad = false;
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
     });
     target.addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -39,6 +43,8 @@ export class Input {
 
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     this.padHit = false;
+    this.flick = null;
+    let mod = false;
     for (const p of pads) {
       if (!p) continue;
       let gx = p.axes[0] || 0, gy = -(p.axes[1] || 0);
@@ -50,8 +56,24 @@ export class Input {
         this.usedGamepad = true;
       }
       const rt = p.buttons[7] ? p.buttons[7].value : 0;
-      if (rt > 0.3 || (p.buttons[5] && p.buttons[5].pressed)) sprint = true;
-      if (p.buttons[2] && p.buttons[2].pressed) shoot = true;
+      const padSprint = rt > 0.3 || !!(p.buttons[5] && p.buttons[5].pressed);
+      const padShoot = !!(p.buttons[2] && p.buttons[2].pressed);
+      if (padSprint) sprint = true;
+      if (padShoot) shoot = true;
+      const lt = p.buttons[6] ? p.buttons[6].value : 0;
+      mod = lt > 0.3 || !!(p.buttons[4] && p.buttons[4].pressed);
+      if (padSprint || padShoot || mod) this.usedGamepad = true;
+      // right stick: a move fires the moment the stick is thrown past the gate, in the
+      // direction it is travelling; it re-arms when the stick comes back to centre
+      const rx = p.axes[2] || 0, ry = -(p.axes[3] || 0);
+      const rm = Math.hypot(rx, ry);
+      const rs = this._rs;
+      if (rm < 0.32) rs.armed = true;
+      else if (rs.armed && rm > 0.62) {
+        rs.armed = false;
+        this.flick = { x: rx / rm, y: ry / rm };
+        this.usedGamepad = true;
+      }
       const yBtn = p.buttons[3] && p.buttons[3].pressed;
       if (yBtn && !this._padY) this.pressed.add('KeyC');
       this._padY = yBtn;
@@ -60,6 +82,7 @@ export class Input {
     this.raw.x = x; this.raw.y = y;
     this.sprint = sprint;
     this.shoot = shoot;
+    this.mod = mod;
     // short smoothing turns 8-way key taps into continuous stick-like sweeps
     const a = damp(18, dt);
     this.move.x += (x - this.move.x) * a;

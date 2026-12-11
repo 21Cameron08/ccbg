@@ -7,6 +7,7 @@ import { GameAudio } from './audio.js';
 import { setupArena, bakeEnvironment, makeBlob } from './arena.js';
 import { BALL_R } from './dribble.js';
 import { SHOT } from './shot.js';
+import { MOVE, HOP } from './moves.js';
 import { clamp, saturate } from './util.js';
 
 const params = new URLSearchParams(location.search);
@@ -192,6 +193,15 @@ function updateMeter(dt) {
 const wish = { x: 0, z: 0 };
 let last = performance.now();
 let shootArmed = false;
+let padHints = false;
+
+/** A right-stick flick (screen right / up) seen from the player: his left+, his forward+. */
+function flick(fx, fy, mod) {
+  const wx = gameCam.right.x * fx + gameCam.forward.x * fy;
+  const wz = gameCam.right.z * fx + gameCam.forward.z * fy;
+  const sh = Math.sin(player.heading), ch = Math.cos(player.heading);
+  player.stick(wx * ch - wz * sh, wx * sh + wz * ch, mod);
+}
 
 const ballVel = { x: 0, y: 0, z: 0 };
 function step(dt, mx, my, sprint, shoot) {
@@ -203,6 +213,7 @@ function step(dt, mx, my, sprint, shoot) {
       case 'bounce': audio.bounce(ev.strength); break;
       case 'step': audio.step(ev.strength); break;
       case 'squeak': audio.squeak(ev.strength); break;
+      case 'hop': audio.squeak(ev.strength); break;
       case 'rim': audio.rim(ev.strength); break;
       case 'board': audio.board(ev.strength); break;
       case 'pad': audio.pad(ev.strength); break;
@@ -225,16 +236,27 @@ function step(dt, mx, my, sprint, shoot) {
   gameCam.update(dt, player, Math.hypot(mx, my));
 }
 
-function frame(now) {
-  requestAnimationFrame(frame);
-  if (!ready) return;
-  let dt = Math.min((now - last) / 1000, 0.05);
-  last = now;
+/** One frame of input and simulation. */
+function tick(dt) {
   input.update(dt);
   if (started) {
     if (input.hit('KeyC')) { $('camName').textContent = gameCam.cycle(); }
     if (input.hit('KeyM')) audio.setMuted(!audio.muted);
     if (input.hit('KeyH')) $('keys').classList.toggle('dim');
+    if (input.flick) flick(input.flick.x, input.flick.y, input.mod);
+    if (input.hit('KeyJ')) player.move('cross');
+    if (input.hit('KeyK')) player.move('legs');
+    if (input.hit('KeyL')) player.move('back');
+    if (input.hit('KeyQ')) player.hopMove('side', 1);
+    if (input.hit('KeyE')) player.hopMove('side', -1);
+    if (input.hit('KeyX')) player.hopMove('back');
+    if (input.usedGamepad !== padHints) {
+      // show the hints for whatever is in the player's hands
+      padHints = input.usedGamepad;
+      document.body.classList.toggle('pad', padHints);
+      $('keys').classList.remove('dim');
+      setTimeout(() => $('keys').classList.add('dim'), 14000);
+    }
   }
   let mx = input.move.x, my = input.move.y, sprint = input.sprint, shoot = input.shoot && shootArmed;
   if (touch.id !== null) { mx = touch.x; my = touch.y; }
@@ -247,6 +269,14 @@ function frame(now) {
   for (let i = 0; i < n; i++) step(dt / n, mx, my, sprint, shoot);
   updateMeter(dt);
   input.endFrame();
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!ready) return;
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  tick(dt);
   renderer.render(scene, gameCam.camera);
 }
 
@@ -256,7 +286,7 @@ boot().then(() => {
     started = true;
     $('gate').classList.add('gone');
     window.__game = {
-      player, gameCam, scene, renderer, THREE, nets,
+      player, gameCam, scene, renderer, THREE, nets, flick, MOVE, HOP, tick, input,
       advance(seconds, mx = 0, my = 0, sprint = false, shoot = false, hz = 120) {
         const n = Math.round(seconds * hz);
         for (let i = 0; i < n; i++) step(1 / hz, mx, my, sprint, shoot);
