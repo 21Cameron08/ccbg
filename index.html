@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Cam's College Basketball Game</title>
-<meta name="claude:search" content="Cam's College Basketball Game: a 3D college basketball game set in Orbiters Arena, the blue and black home gym of the Orlando Orbiters. A main menu (keyboard, mouse, touch or gamepad) leads to a shootaround, the controls list and settings for sound, camera and on-screen hints. You run a player around the court, dribble, use dribble moves, shoot jump shots, layups and dunks, post up with your back to the basket for turnarounds, fadeaways, hook shots and power dunks, from a broadcast or on-court camera. Hold the shot button and release at the top of the jump: a timing meter decides the shot (green always goes in, yellow is a chance, red misses) and the ball plays out with real rim, backboard and net physics.">
+<meta name="claude:search" content="Cam's College Basketball Game: a 3D college basketball game set in Orbiters Arena, the blue and black home gym of the Orlando Orbiters. A main menu (keyboard, mouse, touch or gamepad) leads to a shootaround, one-on-one against an AI defender who slides, contests and blocks shots, reaches for steals and rebounds misses (a game to 11 by 1s and 2s, or unlimited possessions), the controls list and settings for sound, camera and on-screen hints. You run a player around the court, dribble, use dribble moves, shoot jump shots, layups and dunks, post up with your back to the basket for turnarounds, fadeaways, hook shots and power dunks, from a broadcast or on-court camera. Hold the shot button and release at the top of the jump: a timing meter decides the shot (green always goes in, yellow is a chance, red misses) and the ball plays out with real rim, backboard and net physics.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Graduate&family=Barlow+Condensed:wght@500;600&display=swap" rel="stylesheet">
 <style>
@@ -76,7 +76,7 @@
   .pick { display: inline-flex; align-items: baseline; gap: 10px; font-family: var(--body); font-weight: 600; font-size: 17px; letter-spacing: 0.1em; }
   .pick i { font-style: normal; padding: 0 6px; opacity: 0; }
   .item.sel .pick i { opacity: 0.9; }
-  .pick b { font-weight: 600; min-width: 5.6em; text-align: center; }
+  .pick b { font-weight: 600; min-width: 5.6em; text-align: center; white-space: nowrap; }
 
   .ctl th:first-child { width: 22%; } .ctl th.c-kb { width: 36%; }
   .ctl { width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 16px; line-height: 1.25; }
@@ -96,7 +96,7 @@
   .prompts .gp, .pad .prompts .kb { display: none; }
   .pad .prompts .gp { display: flex; }
   .menu[data-screen="loading"] .prompts .row, .touch:not(.pad) .prompts .row { visibility: hidden; }
-  .menu:not([data-screen="settings"]) .p-change, .menu[data-screen="main"] .p-back { display: none; }
+  .menu:not([data-screen="settings"]) .p-change, .menu[data-screen="main"] .p-back, .menu[data-screen="final"] .p-back { display: none; }
   @media (hover: none) and (pointer: coarse) { body:not(.pad) .prompts .row { visibility: hidden; } }
   @media (max-aspect-ratio: 1/1) {
     .menu, .menu.paused { background: linear-gradient(180deg, rgba(7, 9, 13, 0.9) 0%, rgba(7, 9, 13, 0.8) 55%, rgba(7, 9, 13, 0.45) 100%); }
@@ -123,6 +123,7 @@
   .meter .fill { position: absolute; left: 0; right: 0; top: 0; background: rgba(7, 9, 13, 0.62); }
   .meter .tick { position: absolute; left: -7px; right: -7px; height: 4px; margin-bottom: -2px; background: #fff; box-shadow: 0 0 0 1.5px var(--ink); }
   .meter .label { position: absolute; left: 28px; top: 50%; transform: translateY(-50%); white-space: nowrap; font-family: var(--display); font-size: 15px; letter-spacing: 0.1em; text-shadow: 0 2px 0 #000, 0 0 12px rgba(0, 0, 0, 0.8); }
+  .meter.flip .label { left: auto; right: 28px; text-align: right; }
   .meter.green .label { color: var(--good); }
   .meter.yellow .label { color: var(--mid); }
   .meter.red .label { color: var(--bad); }
@@ -130,6 +131,27 @@
   .meter.green .tick { background: var(--good); }
   .meter.yellow .tick { background: var(--mid); }
   .meter.red .tick { background: var(--bad); }
+
+  /* one on one: score, calls, the cut between possessions */
+  .score { display: flex; align-items: stretch; background: var(--panel); border-bottom: 3px solid var(--blue); }
+  .score[hidden] { display: none; }
+  .sc { display: flex; align-items: baseline; gap: 10px; padding: 5px 14px 3px; }
+  .sc small { font-size: 13px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+  .sc b { font-family: var(--display); font-weight: 400; font-size: 26px; line-height: 1; min-width: 1.2em; text-align: center; font-variant-numeric: tabular-nums; }
+  .sc.them { flex-direction: row-reverse; }
+  .sc.them b { color: #ff8f93; }
+  .sc-mid { display: flex; align-items: center; padding: 0 12px; font-size: 13px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); border-left: 1px solid rgba(242, 244, 248, 0.16); border-right: 1px solid rgba(242, 244, 248, 0.16); }
+  .call { position: fixed; left: 0; right: 0; top: 19%; text-align: center; pointer-events: none; font-family: var(--display); font-size: clamp(26px, 4.4vw, 54px); letter-spacing: 0.1em; color: var(--chalk); text-shadow: 0 3px 0 #000, 0 0 22px rgba(0, 0, 0, 0.8); opacity: 0; transform: translateY(8px); transition: opacity 0.3s, transform 0.3s; }
+  .call.on { opacity: 1; transform: none; transition: opacity 0.1s, transform 0.16s; }
+  .call.good { color: var(--good); }
+  .call.bad { color: #ff8f93; }
+  .menu-open .call { opacity: 0; }
+  .wipe { position: fixed; inset: 0; background: var(--ink); opacity: 0; pointer-events: none; }
+  .screen p.big { font-family: var(--display); font-size: clamp(19px, 2.2vw, 26px); letter-spacing: 0.06em; color: var(--chalk); text-transform: none; }
+  .meter .label small { display: block; margin-top: 2px; font-family: var(--body); font-weight: 600; font-size: 13px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--chalk); opacity: 0.85; }
+  @media (max-width: 720px) { .cam { display: none; } }
+  /* narrow screens: the score drops under the top bar instead of squeezing it */
+  @media (max-width: 720px) { .hud-top { flex-wrap: wrap; row-gap: 8px; } .score { order: 3; margin: 0 auto; } .mark small { white-space: nowrap; } }
 
   .stick { position: fixed; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; border: 2px solid rgba(242, 244, 248, 0.35); background: rgba(8, 11, 18, 0.3); display: none; pointer-events: none; }
   .stick i { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; background: rgba(92, 155, 255, 0.75); }
@@ -140,14 +162,19 @@
   .touch .turbo { display: flex; }
   .touch.menu-open .turbo { display: none; }
   .touch .keys { display: none; }
-  @media (prefers-reduced-motion: reduce) { .menu, .menu.closed, .hud, .keys, .bar i, .meter { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .menu, .menu.closed, .hud, .keys, .bar i, .meter, .call, .call.on { transition: none; transform: none; } }
 </style>
 </head>
 <body>
 <canvas id="game" tabindex="0"></canvas>
 <div class="hud" id="hud">
   <div class="hud-top">
-    <div class="mark">ORLANDO ORBITERS<small>Orbiters Arena &middot; shootaround</small></div>
+    <div class="mark">ORLANDO ORBITERS<small>Orbiters Arena &middot; <span id="modeName">shootaround</span></small></div>
+    <div class="score" id="score" hidden>
+      <div class="sc"><small>You</small><b id="scPts">0</b></div>
+      <div class="sc-mid" id="scMid">To 11</div>
+      <div class="sc them"><small>Stops</small><b id="scStops">0</b></div>
+    </div>
     <div class="hud-right"><div class="cam">Camera <b id="camName">Broadcast</b></div><button class="menu-btn" id="menuBtn" type="button" tabindex="-1">Menu</button></div>
   </div>
   <div class="keys" id="keys">
@@ -181,6 +208,8 @@
     </div>
   </div>
 </div>
+<div class="call" id="call" aria-live="polite"></div>
+<div class="wipe" id="wipe"></div>
 <div class="stick" id="stick"><i></i></div>
 <div class="turbo" id="turbo">SPRINT</div>
 <div class="turbo shoot" id="shootBtn">SHOOT</div>
@@ -199,8 +228,29 @@
     <div class="screen" data-name="main" hidden>
       <div class="items">
         <div class="item" role="menuitem" data-act="play">Shootaround<small>Orbiters Arena</small></div>
+        <div class="item" role="menuitem" data-act="versus">1 v 1<small>Beat your man</small></div>
         <div class="item" role="menuitem" data-act="controls">Controls</div>
         <div class="item" role="menuitem" data-act="settings">Settings</div>
+      </div>
+    </div>
+
+    <div class="screen" data-name="versus" hidden>
+      <h2>1 v 1</h2>
+      <p>Half court. Inside the arc is 1, outside is 2. A steal, a recovered block, a defensive rebound or a step out of bounds ends your possession.</p>
+      <div class="items">
+        <div class="item" role="menuitem" data-act="to11">Game to 11<small>1s and 2s</small></div>
+        <div class="item" role="menuitem" data-act="free">Unlimited<small>Play until you&rsquo;re done</small></div>
+        <div class="item gap" role="menuitem" data-act="back">Back</div>
+      </div>
+    </div>
+
+    <div class="screen" data-name="final" hidden>
+      <h2>Final</h2>
+      <p class="big" id="finalLine"></p>
+      <p id="finalStats"></p>
+      <div class="items">
+        <div class="item" role="menuitem" data-act="again">Play again</div>
+        <div class="item" role="menuitem" data-act="quit">Main menu</div>
       </div>
     </div>
 
@@ -247,6 +297,7 @@
         <div class="item" role="menuitem" data-opt="sound">Sound<span class="pick"><i data-dir="-1">&lsaquo;</i><b class="val"></b><i data-dir="1">&rsaquo;</i></span></div>
         <div class="item" role="menuitem" data-opt="camera">Camera<span class="pick"><i data-dir="-1">&lsaquo;</i><b class="val"></b><i data-dir="1">&rsaquo;</i></span></div>
         <div class="item" role="menuitem" data-opt="hints">Control hints<span class="pick"><i data-dir="-1">&lsaquo;</i><b class="val"></b><i data-dir="1">&rsaquo;</i></span></div>
+        <div class="item" role="menuitem" data-opt="level">Defender<span class="pick"><i data-dir="-1">&lsaquo;</i><b class="val"></b><i data-dir="1">&rsaquo;</i></span></div>
         <div class="item gap" role="menuitem" data-act="back">Back</div>
       </div>
     </div>

@@ -132,6 +132,11 @@ export class Player {
     this._held = false;
     this.posting = false;                 // back to the basket
     this.postW = 0;
+    // --- playing against someone
+    this.hoopLock = null;                 // index of the only basket in play (half court), or null: the nearer one
+    this.feed = true;                     // a loose ball is passed back by someone off the floor (shootaround)
+    this.contest = 0;                     // 0..1, how well the shot in progress is being guarded
+    this.blockers = [];                   // bodies (anything with a pos) that can close the lane to the rim
     this._hitCd = { rim: 0, board: 0, floor: 0, pad: 0 };
     this.hbQ = { L: Q(), R: Q() };
     this._simCb = (type, speed, hoop) => this._onBallHit(type, speed, hoop);
@@ -147,7 +152,7 @@ export class Player {
     this.events.length = 0;
     {
       // posting up needs the ball on the floor, the rim in range and the player in front of the glass
-      const h = HOOPS[this.pos.x >= 0 ? 0 : 1];
+      const h = HOOPS[this._hoopIdx()];
       const px = h.cx - this.pos.x, pz = h.cz - this.pos.z;
       this.posting = post && this.mode === 'dribble' && !this.shot && !this.lay && !this.hop
         && px * px + pz * pz < POST.range * POST.range && h.sg * px > -0.4;
@@ -202,6 +207,70 @@ export class Player {
       this.group.position.set(this.pos.x, this.jumpY, this.pos.z);
       this.group.rotation.set(0, this.heading, 0);
     }
+  }
+
+  /** The basket in play for where he stands. */
+  _hoopIdx() {
+    return this.hoopLock !== null ? this.hoopLock : this.pos.x >= 0 ? 0 : 1;
+  }
+
+  /** In the air, or hanging on the rim. */
+  get airborne() {
+    return this.jumpY > 0.03 || !!(this.lay && this.lay.hang);
+  }
+
+  /** Has the ball on the floor or in his hands. */
+  get hasBall() {
+    return this.mode !== 'free';
+  }
+
+  /** The dribble is knocked away: the ball is loose and anyone's. */
+  strip(v, w = { x: 0, y: 0, z: 0 }) {
+    if (this.mode !== 'dribble') return false;
+    const b = this.ballPos;
+    this.sim.launch({ x: b.x, y: Math.max(b.y, BALL_R + 0.02), z: b.z }, v, w);
+    this.mv = null; this._buf = null; this._wantShot = false;
+    this.mode = 'free';
+    this.free = { t: 0, shot: false, hoop: this._hoopIdx(), resolved: true, made: false, since: 0, floor: 0, catchable: false, passCd: 1.2, loose: true, grace: 0.34 };
+    this.ball.scale.set(1, 1, 1);
+    this.events.push({ type: 'strip' });
+    return true;
+  }
+
+  /** A shot in the air is swatted: it is no longer a shot, just a loose ball. */
+  deflect(v, w = { x: 0, y: 0, z: 0 }) {
+    const f = this.free;
+    if (this.mode !== 'free' || !f || f.away) return false;
+    const b = this.ballPos;
+    this.sim.launch({ x: b.x, y: b.y, z: b.z }, v, w);
+    f.shot = false; f.resolved = true; f.made = false; f.blocked = true;
+    f.loose = true; f.catchable = false; f.grace = f.t + 0.3; f.since = 0; f.floor = 0; f.passCd = 1.2;
+    this.events.push({ type: 'blocked' });
+    return true;
+  }
+
+  /** A dunk is met at the rim before it gets there. */
+  stuff(v, w = { x: 0, y: 0, z: 0 }) {
+    const ly = this.lay;
+    if (!ly || !ly.dunk || ly.released || this.mode !== 'hands') return false;
+    const b = this.ballPos;
+    this.sim.launch({ x: b.x, y: b.y, z: b.z }, v, w);
+    ly.released = true; ly.relT = ly.t; ly.plan = { kind: 'stuffed', made: false };
+    ly.held = false; ly.grabTried = true; ly.vAir0 = ly.vAir; ly.vAir *= 0.5;
+    this.mode = 'free';
+    this.free = { t: 0, shot: false, hoop: ly.hoop, resolved: true, made: false, blocked: true, since: 0, floor: 0, catchable: false, passCd: 1.2, loose: true, grace: 0.3 };
+    this.ball.scale.set(1, 1, 1);
+    this.events.push({ type: 'release', zone: 'red', kind: 'stuffed', dunk: true });
+    this.events.push({ type: 'blocked' });
+    return true;
+  }
+
+  /** Someone else has the ball: its position is theirs to write (into ballPos). */
+  takeAway() {
+    this.mv = null; this._buf = null; this._wantShot = false;
+    this.mode = 'free';
+    this.free = { t: 0, shot: false, hoop: this._hoopIdx(), resolved: true, made: false, since: 0, floor: 0, catchable: false, passCd: 1e9, away: true };
+    this.ball.scale.set(1, 1, 1);
   }
 
   /** Back to a standing dribble at a spot on the floor, whatever was going on. */
@@ -399,7 +468,7 @@ export class Player {
   // ------------------------------------------------------------- shooting ---
   /** opt.hook: the hand (+1 left) for a hook shot. opt.fade: world direction to drift in. opt.turn: out of the post. */
   _startShot(opt = {}) {
-    const hoop = this.pos.x >= 0 ? 0 : 1;
+    const hoop = this._hoopIdx();
     const h = HOOPS[hoop];
     const dist = Math.hypot(h.cx - this.pos.x, h.cz - this.pos.z);
     const kind = opt.hook ? 'hook' : opt.fade ? 'fade' : opt.turn ? 'turn' : 'jump';
@@ -409,7 +478,7 @@ export class Player {
     this.shot = {
       t: 0, hoop, dist, t0: 0, ideal: SHOT.ideal, auto: SHOT.auto,
       kind, hook: opt.hook || 0, fade: opt.fade || null,
-      win,
+      win, green0: win.green, contest: 0, from: { x: this.pos.x, z: this.pos.z },
       up: null, strokeAt: null, released: false, relT: null,
       err: 0, judge: null, plan: null,
       c0: this.crouch, gathered: this.dribble < this.curve.pRelease, gatherT: 0,
@@ -424,7 +493,7 @@ export class Player {
    * the rim, close enough: a hook. Stick away from it: a fadeaway. Otherwise turn and rise.
    */
   _startPostShot(wish, sprint) {
-    const hoop = this.pos.x >= 0 ? 0 : 1, h = HOOPS[hoop];
+    const hoop = this._hoopIdx(), h = HOOPS[hoop];
     const dx = h.cx - this.pos.x, dz = h.cz - this.pos.z;
     const d0 = Math.hypot(dx, dz), rx = dx / Math.max(d0, 1e-3), rz = dz / Math.max(d0, 1e-3);
     const wm = Math.hypot(wish.x, wish.z);
@@ -458,7 +527,7 @@ export class Player {
       dir: { x: ux, z: uz }, airDir: { x: ux, z: uz },
       PT: { x: this.pos.x, z: this.pos.z },
       RB: { x: BD.x, z: BD.z },
-      win: layWindows(0, 0),
+      win: layWindows(0, 0), green0: 0, contest: 0, from: { x: this.pos.x, z: this.pos.z },
       up: null, strokeAt: null, released: false, relT: null, err: 0, plan: null,
       judge: { zone: 'green', p: 1, sev: 0 },
       c0: this.crouch, gathered: this.dribble < this.curve.pRelease, gatherT: 0,
@@ -477,15 +546,30 @@ export class Player {
   _shotClock(dt, held) {
     const sh = this.shot;
     sh.t += dt;
+    if (sh.up === null) this._guarded(sh);
     if (sh.up === null && (!held || sh.t >= SHOT.auto)) {
       sh.up = Math.min(sh.t, SHOT.auto);
       sh.err = sh.up - SHOT.ideal;
-      sh.judge = judgeRelease(sh.err, sh.win, sh.dist);
+      sh.judge = this._judge(sh, sh.dist);
       sh.strokeAt = Math.max(sh.up, SHOT.minUp);
       this.events.push({ type: 'shotJudge', zone: sh.judge.zone, err: sh.err });
     }
     if (sh.strokeAt !== null && !sh.released && sh.t >= sh.strokeAt + SHOT.stroke) this._release();
     if (sh.t >= SHOT.end) this.shot = null;
+  }
+
+  /** A hand in the shooter's face narrows the green window while the shot is still in his hands. */
+  _guarded(sh) {
+    sh.contest += (this.contest - sh.contest) * 0.35;
+    sh.win.green = sh.green0 * (1 - (sh === this.lay ? 0.62 : 0.58) * sh.contest);    // a body at the rim bothers a layup most
+  }
+
+  /** Green still always goes in; a guarded yellow goes in less often. */
+  _judge(sh, dist) {
+    const j = judgeRelease(sh.err, sh.win, dist);
+    if (j.zone === 'yellow') j.p *= 1 - (sh === this.lay ? 0.68 : 0.62) * sh.contest;
+    j.contest = sh.contest;
+    return j;
   }
 
   _release() {
@@ -561,7 +645,7 @@ export class Player {
    * Returns false when it should be a jump shot instead.
    */
   _startLayup(wish, sprint = false) {
-    const hoop = this.pos.x >= 0 ? 0 : 1, h = HOOPS[hoop];
+    const hoop = this._hoopIdx(), h = HOOPS[hoop];
     const dx = h.cx - this.pos.x, dz = h.cz - this.pos.z;
     const d0 = Math.hypot(dx, dz), v0 = this.speed;
     if (v0 < 2.4 || d0 < 1.7 || d0 > 6.6) return false;
@@ -570,6 +654,13 @@ export class Player {
     const wm = Math.hypot(wish.x, wish.z);
     if (wm < 0.3 || (wish.x * rx + wish.z * rz) / wm < 0.42) return false;        // stick isn't asking for it
     if (h.sg * rx < 0.26) return false;                                           // from behind the backboard
+    // a defender standing in the lane closes it: no laying it up through his chest
+    // (right at the rim there is no run-up left to block: go up into him and take the contest)
+    for (const b of d0 > 2.5 ? this.blockers : []) {
+      const bx = b.pos.x - this.pos.x, bz = b.pos.z - this.pos.z;
+      const al = bx * rx + bz * rz, lat = Math.abs(bx * rz - bz * rx);
+      if (al > 0.2 && al < Math.min(d0 - 0.4, 3.2) && lat < 0.58) return false;
+    }
     // outside hand on either side of the rim; down the middle it stays in the hand that has it
     const side = -h.sg * rz;                       // + : the player is to the right of the rim as they face it
     const strong = Math.abs(side) > 0.24;
@@ -609,7 +700,7 @@ export class Player {
       dir: { x: ux, z: uz }, airDir: { x: ux, z: uz },
       PT: { x: BD.x - ux * air, z: BD.z - uz * air },
       RB: { x: BD.x, z: BD.z },
-      win: layWindows(v0, sideDeg),
+      win: layWindows(v0, sideDeg), green0: 0, contest: 0, from: { x: this.pos.x, z: this.pos.z },
       up: null, strokeAt: null, released: false, relT: null, err: 0, judge: null, plan: null,
       c0: this.crouch, gathered: this.dribble < this.curve.pRelease, gatherT: 0,
       planted: false, airborne: false, landed: false, pos0: V(), feet: null,
@@ -624,6 +715,7 @@ export class Player {
       ly.G = V().set(h.cx - rx * (RING_R + 0.045), RIM_Y + 0.035, h.cz - rz * (RING_R + 0.045));
       ly.rim = { x: rx, z: rz };
     }
+    ly.green0 = ly.win.green;
     this.mode = 'hands';
     this.events.push({ type: 'shotStart', layup: !dunk, dunk });
     return true;
@@ -643,10 +735,11 @@ export class Player {
       if (ly.t >= ly.end) this.lay = null;
       return;
     }
+    if (ly.up === null) this._guarded(ly);
     if (ly.up === null && (!held || ly.t >= ly.auto)) {
       ly.up = Math.min(ly.t, ly.auto);
       ly.err = ly.up - ly.ideal;
-      ly.judge = judgeRelease(ly.err, ly.win, 0);
+      ly.judge = this._judge(ly, 0);
       ly.strokeAt = Math.max(ly.up, ly.Tg + LAY.minUp);
       this.events.push({ type: 'shotJudge', zone: ly.judge.zone, err: ly.err });
     }
@@ -716,23 +809,31 @@ export class Player {
     const p0 = { x: this.ballPos.x, y: this.ballPos.y, z: this.ballPos.z };
     const v = { x: ly.rim.x * 1.0, y: -7.5, z: ly.rim.z * 1.0 };
     const w = { x: -ly.rim.z * 6, y: 0, z: ly.rim.x * 6 };
-    if (!predictShot(p0, v, w).made) {
+    const hp = HOOPS[ly.hoop];
+    // knocked off his line on the way up: he never gets it over the rim
+    // or a defender is up there with him and it doesn't go
+    const met = Math.random() < 0.45 * this.contest * this.contest;
+    const off = met || Math.hypot(p0.x - hp.cx, p0.z - hp.cz) > 0.4 || p0.y < RIM_Y + 0.02;
+    if (off) {
+      v.x = ly.rim.x * 2.6; v.z = ly.rim.z * 2.6; v.y = 1.2;
+      if (met) { p0.y = Math.min(p0.y, RIM_Y + 0.02); v.y = 2.2; }
+      ly.held = false; ly.grabTried = true;
+    } else if (!predictShot(p0, v, w).made) {
       // not quite over the middle: put it there
-      const h = HOOPS[ly.hoop];
-      p0.x = h.cx; p0.z = h.cz; p0.y = Math.max(p0.y, RIM_Y + 0.14);
+      p0.x = hp.cx; p0.z = hp.cz; p0.y = Math.max(p0.y, RIM_Y + 0.14);
       v.x = 0; v.z = 0;
     }
     this.sim.launch(p0, v, w);
     ly.released = true;
     ly.relT = ly.t;
-    ly.plan = { kind: 'dunk', made: true };
+    ly.plan = { kind: 'dunk', made: !off };
     ly.vAir0 = ly.vAir;
     ly.vAir *= 0.45;                              // the rim takes most of the run out of him
     this.mode = 'free';
     this.free = { t: 0, shot: true, hoop: ly.hoop, resolved: false, made: false, since: 0, floor: 0, catchable: false, passCd: 0 };
     this.ball.scale.set(1, 1, 1);
-    this.events.push({ type: 'release', zone: 'green', kind: 'dunk', dunk: true });
-    this.events.push({ type: 'dunk', strength: 1 });
+    this.events.push({ type: 'release', zone: off ? 'red' : 'green', kind: 'dunk', dunk: true });
+    if (!off) this.events.push({ type: 'dunk', strength: 1 });
   }
 
   /** Still holding the button with a hand on the iron: the body becomes a weight on the end of that arm. */
@@ -836,6 +937,14 @@ export class Player {
   _freeBall(dt) {
     const f = this.free, sim = this.sim, s = sim.s;
     f.t += dt;
+    if (f.away) {
+      // in someone else's hands: they move it
+      if (dt > 0) this.ballVel.subVectors(this.ballPos, this.ballPrev).multiplyScalar(1 / dt);
+      this.ballPrev.copy(this.ballPos);
+      this.ball.position.copy(this.ballPos);
+      return;
+    }
+    if (f.loose && !f.catchable && f.t > f.grace) f.catchable = true;
     f.passCd -= dt;
     sim.update(dt, this._simCb);
     this.ballPrev.copy(this.ballPos);
@@ -859,7 +968,7 @@ export class Player {
 
     // someone feeds the ball back: after a couple of bounces, or right away if it leaves the floor
     const out = Math.abs(s.x) > 17.4 || s.z > 9.9 || s.z < -8.9;
-    if (f.catchable && f.passCd <= 0 && (f.floor >= 2 || f.since > 2.6 || out)) this._passBack();
+    if (this.feed && f.catchable && f.passCd <= 0 && (f.floor >= 2 || f.since > 2.6 || out)) this._passBack();
 
     // gather it in when it is within reach
     const sh = this.shot, ly = this.lay;
@@ -1053,7 +1162,7 @@ export class Player {
       targetHeading = hp.heading;       // eyes stay on the defender
     } else if (this.posting) {
       // back to the basket, hips open so the ball is on the far side from it
-      const h = HOOPS[p.x >= 0 ? 0 : 1];
+      const h = HOOPS[this._hoopIdx()];
       targetHeading = Math.atan2(p.x - h.cx, p.z - h.cz) - this.handS * POST.turn;
       omega = 13;
     } else if (mag > 0.1) targetHeading = Math.atan2(wish.x, wish.z);

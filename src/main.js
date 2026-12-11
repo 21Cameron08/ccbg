@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Input } from './input.js';
 import { Player } from './player.js';
+import { Defender, setLevel, DEF } from './defender.js';
+import { Versus } from './versus.js';
 import { GameCamera, CAMERAS } from './camera.js';
 import { GameAudio } from './audio.js';
 import { Menu } from './menu.js';
@@ -42,7 +44,7 @@ resize();
 // ------------------------------------------------------------- loading ---
 const base = import.meta.env.BASE_URL;
 // models default to files beside the page; a hosted build can remap them in assets/models.json
-const files = { arena: 'assets/arena.glb', player: 'assets/player.glb', ball: 'assets/ball.glb' };
+const files = { arena: 'assets/arena.glb', player: 'assets/player.glb', defender: 'assets/defender.glb', ball: 'assets/ball.glb' };
 const resolveUrl = (u) => (/^(\/|https?:)/.test(u) ? u : base + u);
 const progress = {};
 function setProgress() {
@@ -57,7 +59,7 @@ const load = (key) => new Promise((resolve, reject) => {
   }, reject);
 });
 
-let player, blobPlayer, blobBall, nets = [], ready = false;
+let player, defender, versus, blobPlayer, blobDef, blobBall, nets = [], ready = false;
 // 'boot' while loading, 'menu' on the main menu (the gym idles behind it), 'play', 'pause'
 let mode = 'boot';
 const HOME = { x: -2.2, z: 1.6 };
@@ -67,8 +69,8 @@ async function boot() {
     const remap = await fetch(base + 'assets/models.json').then((r) => (r.ok ? r.json() : {}));
     Object.assign(files, remap);
   } catch (e) { /* no remap: use the defaults */ }
-  const [arena, playerGltf, ballGltf, seats] = await Promise.all([
-    load('arena'), load('player'), load('ball'),
+  const [arena, playerGltf, defGltf, ballGltf, seats] = await Promise.all([
+    load('arena'), load('player'), load('defender'), load('ball'),
     fetch(base + 'assets/seats.json').then((r) => r.json()),
   ]);
   nets = setupArena(scene, renderer, arena, seats).nets;
@@ -83,13 +85,26 @@ async function boot() {
   player.pos.set(HOME.x, 0, HOME.z);
   scene.add(player.group);
 
+  // the visiting defender waits out of sight until a one-on-one starts
+  defender = new Defender(defGltf.scene);
+  defender.reset(6, 0, -Math.PI / 2);
+  defender.update(1 / 60, player, false);
+  defender.group.visible = false;
+  scene.add(defender.group);
+  versus = new Versus(player, defender);
+
   blobPlayer = makeBlob(1.5);
+  blobDef = makeBlob(1.5);
+  blobDef.visible = false;
   blobBall = makeBlob(0.5);
-  scene.add(blobPlayer, blobBall);
+  scene.add(blobPlayer, blobDef, blobBall);
 
   // settle the pose, then bake reflections of the empty gym
   for (let i = 0; i < 30; i++) player.update(1 / 60, { x: 0, z: 0 }, false);
-  bakeEnvironment(scene, renderer, [player.group, ball, blobPlayer, blobBall]);
+  bakeEnvironment(scene, renderer, [player.group, defender.group, ball, blobPlayer, blobDef, blobBall]);
+  defender.group.visible = true;
+  renderer.compile(scene, gameCam.camera);
+  defender.group.visible = false;
   gameCam.update(0, player);
   renderer.compile(scene, gameCam.camera);
   ready = true;
@@ -98,11 +113,12 @@ async function boot() {
 }
 
 // ---------------------------------------------------------------- menu ---
-const settings = { sound: 'on', camera: 'broadcast', hints: 'fade' };
+const settings = { sound: 'on', camera: 'broadcast', hints: 'fade', level: 'normal' };
 const OPTIONS = {
   sound: { on: 'On', off: 'Off' },
   camera: Object.fromEntries(Object.entries(CAMERAS).map(([k, c]) => [k, c.label])),
   hints: { fade: 'Fade out', always: 'Always on', off: 'Off' },
+  level: { easy: 'Walk-on', normal: 'Starter', hard: 'Star' },
 };
 let hintTimer = 0;
 /** Put the control hints back on screen, the way the settings say. */
@@ -120,6 +136,7 @@ function applySetting(name) {
     $('camName').textContent = gameCam.def.label;
     if (mode === 'pause') { gameCam.snap = true; gameCam.update(0, player); }     // show it behind the pause menu
   } else if (name === 'hints') showHints();
+  else if (name === 'level') setLevel(settings.level);
 }
 /** Which device is in the player's hands: swaps every key hint on the page. */
 function setDevice(pad) {
@@ -138,7 +155,10 @@ const menu = new Menu($('menu'), {
     applySetting(name);
   },
   act(name) {
-    if (name === 'play') play();
+    if (name === 'play') play('shoot');
+    else if (name === 'to11' || name === 'free') play(name);
+    else if (name === 'again') { mode = 'menu'; play(game); }
+    else if (name === 'versus') menu.show(name, true);
     else if (name === 'resume') play();
     else if (name === 'pause') pause();
     else if (name === 'quit') quit();
@@ -148,14 +168,23 @@ const menu = new Menu($('menu'), {
 });
 const syncMenu = () => {
   document.body.classList.toggle('menu-open', menu.open);
-  $('menu').classList.toggle('paused', mode === 'pause');
+  $('menu').classList.toggle('paused', mode === 'pause' || mode === 'final');
 };
 
-/** Onto the floor: from the main menu, or back from a pause. */
-function play() {
-  if (!ready || mode === 'play') return;
+/**
+ * Onto the floor. kind 'shoot' (shootaround), 'to11' or 'free' (one on one) starts that from
+ * the main menu; no kind comes back from a pause.
+ */
+function play(kind) {
+  if (!ready || mode === 'play' || mode === 'final') return;
   audio.start();
   const fresh = mode === 'menu';
+  if (fresh) {
+    game = kind || 'shoot';
+    if (game === 'shoot') versus.end(); else versus.start(game);
+    setScore();
+    callEl.classList.remove('on');
+  }
   mode = 'play';
   menu.close();
   syncMenu();
@@ -172,12 +201,55 @@ function pause() {
   syncMenu();
 }
 function quit() {
+  versus.end();
+  game = 'shoot';
+  setScore();
+  callEl.classList.remove('on');
+  wipeEl.style.opacity = 0;
   player.reset(HOME.x, HOME.z);
   postKey = false;
   meter.shot = null;
   meterEl.classList.remove('on');
   mode = 'menu';
   menu.show('main');
+  syncMenu();
+}
+
+// ----------------------------------------------------------- one on one ---
+const scoreEl = $('score'), callEl = $('call'), wipeEl = $('wipe');
+let game = 'shoot';             // 'shoot' | 'to11' | 'free'
+let callTimer = 0;
+const MODE_NAME = { shoot: 'shootaround', to11: '1 v 1 \u00b7 game to 11', free: '1 v 1 \u00b7 unlimited' };
+/** Repaint the scoreboard. */
+function setScore() {
+  const on = game !== 'shoot', st = versus.stats;
+  scoreEl.hidden = !on;
+  $('modeName').textContent = MODE_NAME[game];
+  if (!on) return;
+  $('scPts').textContent = st.pts;
+  $('scStops').textContent = st.stops;
+  $('scMid').textContent = game === 'to11' ? 'To 11' : `Poss ${st.poss}`;
+}
+/** A word in the middle of the screen: +2, STEAL, BLOCKED. */
+function call(text, tone) {
+  callEl.textContent = text;
+  callEl.className = `call on ${tone || ''}`;
+  clearTimeout(callTimer);
+  callTimer = setTimeout(() => callEl.classList.remove('on'), 1300);
+}
+function gameOver() {
+  const st = versus.stats;
+  const pct = st.fga ? Math.round(100 * st.fgm / st.fga) : 0;
+  $('finalLine').textContent = `${st.pts} points in ${st.poss} possessions`;
+  $('finalStats').textContent = `${st.fgm} of ${st.fga} shooting (${pct}%) \u00b7 ${st.twos} from deep \u00b7 ${st.stops} stops: ${st.dreb} rebounds, ${st.steals} steals, ${st.blocks} blocks`;
+  mode = 'final';
+  versus.wipe = 0;
+  wipeEl.style.opacity = 0;
+  callEl.classList.remove('on');
+  meter.shot = null;
+  meterEl.classList.remove('on');
+  for (const id of ['id', 'sprintId', 'shootId']) if (touch[id] !== null) endTouch({ pointerId: touch[id] });
+  menu.show('final');
   syncMenu();
 }
 
@@ -235,20 +307,28 @@ window.addEventListener('pointercancel', endTouch);
 
 // --------------------------------------------------------- shot meter ---
 const meterEl = $('meter'), meterTrack = $('meterTrack'), meterFill = $('meterFill'), meterTick = $('meterTick'), meterLabel = $('meterLabel');
-const meter = { shot: null, judged: false, hold: 0 };
+const meter = { shot: null, judged: false, hold: 0, green: 0 };
 const _mp = new THREE.Vector3(), _mr = new THREE.Vector3();
 const ZONE = { good: 'var(--good)', mid: 'var(--mid)', bad: 'var(--bad)' };
 
 function updateMeter(dt) {
   const sh = player.shot || (player.lay && !player.lay.dunk ? player.lay : null);      // a dunk needs no timing
-  if (sh && sh !== meter.shot) {
-    // a new shot: paint the release windows for this distance
+  const fresh = sh && sh !== meter.shot;
+  if (fresh || (sh && Math.abs(sh.win.green - meter.green) > 0.0008)) {
+    // paint the release windows for this distance; a hand in the face squeezes the green as it arrives
     meter.shot = sh;
-    meter.judged = false;
+    meter.green = sh.win.green;
     const T = sh.auto - sh.t0, c = (sh.ideal - sh.t0) / T, g = sh.win.green / T, y = sh.win.yellow / T;
     const pc = (v) => `${(clamp(v, 0, 1) * 100).toFixed(1)}%`;
     meterTrack.style.background = `linear-gradient(to top, ${ZONE.bad} ${pc(c - y)}, ${ZONE.mid} ${pc(c - y)} ${pc(c - g)}, ${ZONE.good} ${pc(c - g)} ${pc(c + g)}, ${ZONE.mid} ${pc(c + g)} ${pc(c + y)}, ${ZONE.bad} ${pc(c + y)})`;
-    meterEl.className = 'meter on';
+  }
+  if (fresh) {
+    meter.judged = false;
+    // in 1 v 1 it rides on the side of the shooter the defender is not on
+    _mr.setFromMatrixColumn(gameCam.camera.matrixWorld, 0);
+    const dfx = defender.pos.x - player.pos.x, dfz = defender.pos.z - player.pos.z;
+    meter.side = game !== 'shoot' && Math.hypot(dfx, dfz) < 3 && dfx * _mr.x + dfz * _mr.z > 0 ? -1 : 1;
+    meterEl.className = meter.side < 0 ? 'meter on flip' : 'meter on';
     meterLabel.textContent = '';
   }
   const m = meter.shot;
@@ -264,15 +344,20 @@ function updateMeter(dt) {
     meterLabel.textContent = z === 'green' ? 'PERFECT'
       : z === 'yellow' ? (early ? 'SLIGHTLY EARLY' : 'SLIGHTLY LATE')
         : (m.judge.sev > 0.6 ? 'VERY ' : '') + (early ? 'EARLY' : 'LATE');
+    if (versus.active) {
+      const c = m.judge.contest || 0, note = document.createElement('small');
+      note.textContent = c > 0.62 ? 'Smothered' : c > 0.3 ? 'Contested' : 'Open';
+      meterLabel.appendChild(note);
+    }
   }
   if (meter.judged) {
     meter.hold -= dt;
     if (meter.hold <= 0) { meterEl.classList.remove('on'); meter.shot = null; return; }
   }
-  // ride beside the shooter's right shoulder on screen
+  // ride beside the shooter's shoulder on screen
   const cam = gameCam.camera;
   _mr.setFromMatrixColumn(cam.matrixWorld, 0);
-  _mp.set(player.pos.x, 1.3 + player.jumpY * 0.6, player.pos.z).addScaledVector(_mr, 0.62).project(cam);
+  _mp.set(player.pos.x, 1.3 + player.jumpY * 0.6, player.pos.z).addScaledVector(_mr, 0.62 * (meter.side || 1)).project(cam);
   meterEl.style.transform = `translate(${((_mp.x + 1) / 2 * window.innerWidth).toFixed(1)}px, ${((1 - _mp.y) / 2 * window.innerHeight).toFixed(1)}px)`;
 }
 
@@ -292,6 +377,7 @@ function flick(fx, fy, mod) {
 }
 
 const ballVel = { x: 0, y: 0, z: 0 };
+let ended = false;              // the game just ended: show the final screen after this frame
 function step(dt, mx, my, sprint, shoot, post = false) {
   wish.x = gameCam.right.x * mx + gameCam.forward.x * my;
   wish.z = gameCam.right.z * mx + gameCam.forward.z * my;
@@ -311,7 +397,27 @@ function step(dt, mx, my, sprint, shoot, post = false) {
       default: break;
     }
   }
-  const loose = player.mode === 'free';
+  if (versus.active) {
+    versus.update(dt);
+    for (const ev of versus.events) {
+      if (ev.type === 'call') call(ev.text, ev.tone);
+      else if (ev.type === 'sound') {
+        if (ev.name === 'step') audio.step(ev.strength * 0.7);
+        else if (ev.name === 'squeak') audio.squeak(ev.strength);
+        else if (ev.name === 'slap') audio.pad(ev.strength);
+        else if (ev.name === 'bump') audio.pad(ev.strength * 0.5);
+      } else if (ev.type === 'check') { gameCam.snap = true; postKey = false; shootArmed = false; meter.shot = null; meterEl.classList.remove('on'); }
+      else if (ev.type === 'over') ended = true;
+    }
+    if (versus.events.length) setScore();
+    wipeEl.style.opacity = versus.wipe.toFixed(3);
+    blobDef.position.set(defender.pos.x, 0.006, defender.pos.z);
+    const ds = 1 + defender.jumpY * 0.5;
+    blobDef.scale.set(ds, ds, 1);
+    blobDef.material.opacity = clamp(1 - defender.jumpY * 0.9, 0.4, 1);
+  }
+  blobDef.visible = versus.active;
+  const loose = player.mode === 'free' && !(player.free && player.free.away);
   if (loose) { ballVel.x = player.ballVel.x; ballVel.y = player.ballVel.y; ballVel.z = player.ballVel.z; }
   for (const net of nets) net.update(dt, loose ? player.ballPos : null, ballVel);
   blobPlayer.position.set(player.pos.x, 0.006, player.pos.z);
@@ -377,6 +483,7 @@ function tick(dt) {
   if (mode === 'menu') attractCam(dt);
   updateMeter(dt);
   input.endFrame();
+  if (ended) { ended = false; gameOver(); }
 }
 
 function frame(now) {
@@ -386,7 +493,7 @@ function frame(now) {
   last = now;
   menu.update();
   // a paused game holds still: only the menu listens
-  if (mode === 'pause') { input.update(dt); input.endFrame(); } else tick(dt);
+  if (mode === 'pause' || mode === 'final') { input.update(dt); input.endFrame(); } else tick(dt);
   renderer.render(scene, gameCam.camera);
 }
 
@@ -395,12 +502,16 @@ boot().then(() => {
     // deterministic stepping hooks for automated checks
     if (!TEST_MENU) { mode = 'play'; menu.close(); gameCam.snap = true; }
     window.__game = {
-      player, gameCam, scene, renderer, THREE, nets, flick, MOVE, HOP, tick, input, menu, settings, audio,
+      player, defender, versus, gameCam, scene, renderer, THREE, nets, flick, MOVE, HOP, tick, input, menu, settings, audio,
       get mode() { return mode; },
+      get game() { return game; },
+      start(kind) { mode = 'menu'; play(kind); },
+      setLevel, DEF,
       advance(seconds, mx = 0, my = 0, sprint = false, shoot = false, hz = 120, post = false) {
         const n = Math.round(seconds * hz);
         for (let i = 0; i < n; i++) step(1 / hz, mx, my, sprint, shoot, post);
         updateMeter(seconds);
+        if (ended) { ended = false; gameOver(); }
         renderer.render(scene, gameCam.camera);
       },
       sim(seconds, mx = 0, my = 0, sprint = false, shoot = false, hz = 120, post = false) {

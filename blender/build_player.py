@@ -1,7 +1,10 @@
-"""Orlando Orbiters player: rigged, skinned body with painted uniform textures.
+"""Player models: rigged, skinned body with painted uniform textures.
 
 The mesh is lofted from elliptical rings so skin weights and UVs are analytic.
 Animation is procedural in the game, so only the bind pose is exported.
+
+  python blender/build_player.py           the Orlando Orbiters player  -> player.glb
+  python blender/build_player.py --away    the visiting Cape City Comets -> defender.glb
 """
 import math
 import os
@@ -16,14 +19,32 @@ import lib
 from lib import Loft, MeshBuilder
 
 # ------------------------------------------------------------------ look ---
-SKIN = "#8a583c"
-SKIN_DARK = "#6d432c"
-HAIR = "#17120f"
-BLUE = "#1257c9"
-BLUE_DARK = "#0c3d92"
+AWAY = "--away" in sys.argv
 BLACK = "#0d0e12"
 WHITE = "#f4f5f7"
-NUMBER = "8"
+if AWAY:
+    # Cape City Comets: road whites with crimson panels
+    SKIN = "#c08a63"
+    HAIR = "#2a1a10"
+    BASE = "#eef0f2"          # jersey and shorts
+    PANEL = "#b3202c"         # side panels, waistband, hems
+    PIPE = "#16171c"          # piping beside the panels
+    INK = "#b3202c"           # lettering
+    INK_EDGE = "#16171c"
+    WORD_FRONT, WORD_BACK, NUMBER, LOGO = "COMETS", "CAPE CITY", "21", "C"
+    SOCK, SHOE, SHOE_TRIM = WHITE, "#1b1c21", "#b3202c"
+    TAG, OUT = "defender", "defender.glb"
+else:
+    SKIN = "#8a583c"
+    HAIR = "#17120f"
+    BASE = "#1257c9"
+    PANEL = BLACK
+    PIPE = WHITE
+    INK = WHITE
+    INK_EDGE = BLACK
+    WORD_FRONT, WORD_BACK, NUMBER, LOGO = "ORBITERS", "ORLANDO", "8", "O"
+    SOCK, SHOE, SHOE_TRIM = WHITE, "#f1f2f4", "#1257c9"
+    TAG, OUT = "player", "player.glb"
 
 # ---------------------------------------------------------------- joints ---
 ARM_OUT = math.radians(13)
@@ -240,16 +261,16 @@ def rgb255(h):
 
 def paint_jersey(loft):
     S = 2048
-    img = Image.new("RGBA", (S, S), rgb255(BLUE) + (255,))
+    img = Image.new("RGBA", (S, S), rgb255(BASE) + (255,))
     d = ImageDraw.Draw(img)
     row = lambda z: (1 - float(np.interp(z, loft.c[:, 2], loft.v))) * S
     # subtle vertical gradient / mesh sheen
     # side panels
     for uc in (0.25, 0.75):
         x0, x1 = (uc - 0.050) * S, (uc + 0.050) * S
-        d.rectangle([x0, 0, x1, S], fill=rgb255(BLACK))
+        d.rectangle([x0, 0, x1, S], fill=rgb255(PANEL))
         for xe in (x0, x1):
-            d.rectangle([xe - 5, 0, xe + 5, S], fill=rgb255(WHITE))
+            d.rectangle([xe - 5, 0, xe + 5, S], fill=rgb255(PIPE))
     px_per_m_y = S / loft.length
 
     def place(txt, fnt, z, u, fill, width_m=None, height_m=None, stroke=0, stroke_fill=None, arch=0.0, spacing=0.0):
@@ -269,10 +290,11 @@ def paint_jersey(loft):
         ti = ti.resize((max(int(wpx), 1), max(int(hpx), 1)), Image.LANCZOS)
         paste_centered(img, ti, u * S, row(z))
 
-    place("ORBITERS", "Graduate-Regular.ttf", 1.458, 0.5, rgb255(WHITE), width_m=0.215, stroke=16, stroke_fill=rgb255(BLACK), arch=-0.10, spacing=0.03)
-    place(NUMBER, "Anton-Regular.ttf", 1.315, 0.5, rgb255(WHITE), height_m=0.19, stroke=14, stroke_fill=rgb255(BLACK))
-    place("ORLANDO", "Graduate-Regular.ttf", 1.505, 0.0, rgb255(WHITE), width_m=0.20, stroke=16, stroke_fill=rgb255(BLACK), spacing=0.04)
-    place(NUMBER, "Anton-Regular.ttf", 1.35, 0.0, rgb255(WHITE), height_m=0.235, stroke=14, stroke_fill=rgb255(BLACK))
+    ink, edge = rgb255(INK), rgb255(INK_EDGE)
+    place(WORD_FRONT, "Graduate-Regular.ttf", 1.458, 0.5, ink, width_m=0.215 * min(1, len(WORD_FRONT) / 8 + 0.12), stroke=16, stroke_fill=edge, arch=-0.10, spacing=0.03)
+    place(NUMBER, "Anton-Regular.ttf", 1.315, 0.5, ink, height_m=0.19, stroke=14, stroke_fill=edge)
+    place(WORD_BACK, "Graduate-Regular.ttf", 1.505, 0.0, ink, width_m=0.20, stroke=16, stroke_fill=edge, spacing=0.04)
+    place(NUMBER, "Anton-Regular.ttf", 1.35, 0.0, ink, height_m=0.235, stroke=14, stroke_fill=edge)
 
     arr = np.asarray(img, dtype=np.float32)[..., :3] / 255.0
     u = (np.arange(S) + 0.5) / S
@@ -291,8 +313,8 @@ def paint_jersey(loft):
     d_arm = np.maximum(0.138 - ax, (ell - 1) * 0.11)
     dist = np.minimum(d_neck, d_arm)
     skin = np.array(lib.hex_rgb(SKIN))
-    white = np.array(lib.hex_rgb(WHITE))
-    black = np.array(lib.hex_rgb(BLACK))
+    white = np.array(lib.hex_rgb(PIPE))
+    black = np.array(lib.hex_rgb(PANEL))
     # fabric shading: soft darkening under the chest and at the sides
     fabric = 0.93 + 0.07 * np.cos((U - 0.5) * 2 * math.pi * 2)
     arr = arr * fabric[..., None]
@@ -302,7 +324,7 @@ def paint_jersey(loft):
     arr[pipe] = white
     arr[dist < 0] = skin
     out = Image.fromarray((np.clip(arr, 0, 1) * 255).astype(np.uint8)).resize((1024, 1024), Image.LANCZOS)
-    return lib.save_pil(out, "player_jersey.png")
+    return lib.save_pil(out, f"{TAG}_jersey.png")
 
 
 def paint_head(loft):
@@ -349,33 +371,33 @@ def paint_head(loft):
     hair = np.array(lib.hex_rgb(HAIR))[None, None, :] * (0.75 + 0.6 * grain[..., None])
     arr = arr * (1 - hair_a[..., None]) + hair * hair_a[..., None]
     out = Image.fromarray((np.clip(arr, 0, 1) * 255).astype(np.uint8)).resize((512, 512), Image.LANCZOS)
-    return lib.save_pil(out, "player_head.png")
+    return lib.save_pil(out, f"{TAG}_head.png")
 
 
 def paint_shorts():
     S = 512
-    img = Image.new("RGB", (S, S), rgb255(BLUE))
+    img = Image.new("RGB", (S, S), rgb255(BASE))
     d = ImageDraw.Draw(img)
 
     def stripe(uc, y0, y1):
         x0, x1 = (uc - 0.085) * S, (uc + 0.085) * S
-        d.rectangle([x0, y0, x1, y1], fill=rgb255(BLACK))
+        d.rectangle([x0, y0, x1, y1], fill=rgb255(PANEL))
         for xe in (x0, x1):
-            d.rectangle([xe - 3, y0, xe + 3, y1], fill=rgb255(WHITE))
+            d.rectangle([xe - 3, y0, xe + 3, y1], fill=rgb255(PIPE))
     # lower half of the texture (image rows S/2..S) = leg tubes; upper half = hips
     stripe(0.75, S // 2, S)
     stripe(0.25, 0, S // 2)
     stripe(0.75, 0, S // 2)
     # hem trim on the legs
-    d.rectangle([0, S - 26, S, S], fill=rgb255(BLACK))
-    d.rectangle([0, S - 32, S, S - 26], fill=rgb255(WHITE))
+    d.rectangle([0, S - 26, S, S], fill=rgb255(PANEL))
+    d.rectangle([0, S - 32, S, S - 26], fill=rgb255(PIPE))
     # waistband
-    d.rectangle([0, 0, S, 30], fill=rgb255(BLACK))
-    d.rectangle([0, 30, S, 35], fill=rgb255(WHITE))
+    d.rectangle([0, 0, S, 30], fill=rgb255(PANEL))
+    d.rectangle([0, 30, S, 35], fill=rgb255(PIPE))
     # small logo on the left leg front
     f = ImageFont.truetype(lib.font("Graduate-Regular.ttf"), 46)
-    d.text((0.56 * S, S - 110), "O", font=f, fill=rgb255(WHITE), stroke_width=3, stroke_fill=rgb255(BLACK), anchor="mm")
-    return lib.save_pil(img, "player_shorts.png")
+    d.text((0.56 * S, S - 110), LOGO, font=f, fill=rgb255(INK), stroke_width=3, stroke_fill=rgb255(INK_EDGE), anchor="mm")
+    return lib.save_pil(img, f"{TAG}_shorts.png")
 
 
 # ------------------------------------------------------------------ mesh ---
@@ -486,10 +508,10 @@ def build_body():
     mats[M_JERSEY] = lib.material("Jersey", "#ffffff", rough=0.72, image=paint_jersey(torso))
     mats[M_SHORTS] = lib.material("Shorts", "#ffffff", rough=0.72, image=paint_shorts(), double_sided=True)
     mats[M_HEAD] = lib.material("Head", "#ffffff", rough=0.58, image=paint_head(head))
-    mats[M_SOCK] = lib.material("Socks", WHITE, rough=0.85)
-    mats[M_SHOE] = lib.material("Shoe", "#f1f2f4", rough=0.45)
+    mats[M_SOCK] = lib.material("Socks", SOCK, rough=0.85)
+    mats[M_SHOE] = lib.material("Shoe", SHOE, rough=0.45)
     mats[M_SOLE] = lib.material("ShoeSole", BLACK, rough=0.7)
-    mats[M_SHOE_TRIM] = lib.material("ShoeTrim", BLUE, rough=0.4)
+    mats[M_SHOE_TRIM] = lib.material("ShoeTrim", SHOE_TRIM, rough=0.4)
     return mb.build("PlayerBody", mats)
 
 
@@ -522,9 +544,9 @@ def build():
 
 if __name__ == "__main__":
     rig, body = build()
-    lib.export_glb(os.path.join(lib.ASSETS, "player.glb"), skins=True)
+    lib.export_glb(os.path.join(lib.ASSETS, OUT), skins=True)
     if "--preview" in sys.argv:
         out = "/tmp/claude-0/s/336194916490/scratchpad/"
-        lib.render_preview(out + "player_front.png", (0.9, -3.4, 1.25), (0, 0, 1.0), res=(700, 1100), lens=60)
-        lib.render_preview(out + "player_back.png", (-1.4, 3.2, 1.4), (0, 0, 1.0), res=(700, 1100), lens=60)
-        lib.render_preview(out + "player_face.png", (0.45, -1.5, 1.75), (0, 0, 1.56), res=(800, 800), lens=60)
+        lib.render_preview(out + f"{TAG}_front.png", (0.9, -3.4, 1.25), (0, 0, 1.0), res=(700, 1100), lens=60)
+        lib.render_preview(out + f"{TAG}_back.png", (-1.4, 3.2, 1.4), (0, 0, 1.0), res=(700, 1100), lens=60)
+        lib.render_preview(out + f"{TAG}_face.png", (0.45, -1.5, 1.75), (0, 0, 1.56), res=(800, 800), lens=60)
