@@ -173,6 +173,7 @@ function pause() {
 }
 function quit() {
   player.reset(HOME.x, HOME.z);
+  postKey = false;
   meter.shot = null;
   meterEl.classList.remove('on');
   mode = 'menu';
@@ -192,7 +193,7 @@ $('menuBtn').addEventListener('click', pause);
 document.addEventListener('visibilitychange', () => { if (document.hidden && !TEST) pause(); });
 
 // --------------------------------------------------------------- touch ---
-const stickEl = $('stick'), turboEl = $('turbo'), shootEl = $('shootBtn');
+const stickEl = $('stick'), turboEl = $('turbo'), shootEl = $('shootBtn'), postEl = $('postBtn');
 const touch = { id: null, ox: 0, oy: 0, x: 0, y: 0, sprintId: null, shootId: null };
 const over = (el, e, pad = 16) => {
   const r = el.getBoundingClientRect();
@@ -202,7 +203,8 @@ window.addEventListener('pointerdown', (e) => {
   if (e.pointerType !== 'touch') return;
   document.body.classList.add('touch');
   if (mode !== 'play' || e.target.closest('#menuBtn')) return;
-  if (over(shootEl, e)) {
+  if (over(postEl, e, 8)) postKey = !postKey;
+  else if (over(shootEl, e)) {
     touch.shootId = e.pointerId;
     shootEl.classList.add('on');
   } else if (over(turboEl, e)) {
@@ -278,6 +280,7 @@ function updateMeter(dt) {
 const wish = { x: 0, z: 0 };
 let last = performance.now();
 let shootArmed = false;
+let postKey = false;            // keyboard / touch post-up is a toggle; the gamepad's is a hold
 let padHints = false;
 
 /** A right-stick flick (screen right / up) seen from the player: his left+, his forward+. */
@@ -289,10 +292,10 @@ function flick(fx, fy, mod) {
 }
 
 const ballVel = { x: 0, y: 0, z: 0 };
-function step(dt, mx, my, sprint, shoot) {
+function step(dt, mx, my, sprint, shoot, post = false) {
   wish.x = gameCam.right.x * mx + gameCam.forward.x * my;
   wish.z = gameCam.right.z * mx + gameCam.forward.z * my;
-  player.update(dt, wish, sprint, shoot);
+  player.update(dt, wish, sprint, shoot, post);
   for (const ev of player.events) {
     switch (ev.type) {
       case 'bounce': audio.bounce(ev.strength); break;
@@ -354,6 +357,7 @@ function tick(dt) {
     if (input.hit('KeyQ')) player.hopMove('side', 1);
     if (input.hit('KeyE')) player.hopMove('side', -1);
     if (input.hit('KeyX')) player.hopMove('back');
+    if (input.hit('KeyF')) postKey = !postKey;
     // show the hints for whatever is in the player's hands
     if (input.usedGamepad !== padHints) setDevice(input.usedGamepad);
   }
@@ -361,11 +365,15 @@ function tick(dt) {
   if (touch.id !== null) { mx = touch.x; my = touch.y; }
   if (touch.sprintId !== null) sprint = true;
   if (touch.shootId !== null) shoot = true;
-  if (!playing) { mx = my = 0; sprint = false; shoot = false; }
+  let post = postKey || input.post;
+  if (!playing) { mx = my = 0; sprint = false; shoot = false; post = false; }
   // the key that opens the gym must be let go before it can shoot
   if (playing && !input.shoot) shootArmed = true;
   const n = dt > 1 / 45 ? 2 : 1;
-  for (let i = 0; i < n; i++) step(dt / n, mx, my, sprint, shoot);
+  for (let i = 0; i < n; i++) step(dt / n, mx, my, sprint, shoot, post);
+  // the toggle lets go by itself once he is no longer posting: a shot went up, or he left the block
+  if (postKey && !player.posting && !player.hop) postKey = false;
+  postEl.classList.toggle('on', player.posting);
   if (mode === 'menu') attractCam(dt);
   updateMeter(dt);
   input.endFrame();
@@ -389,15 +397,15 @@ boot().then(() => {
     window.__game = {
       player, gameCam, scene, renderer, THREE, nets, flick, MOVE, HOP, tick, input, menu, settings, audio,
       get mode() { return mode; },
-      advance(seconds, mx = 0, my = 0, sprint = false, shoot = false, hz = 120) {
+      advance(seconds, mx = 0, my = 0, sprint = false, shoot = false, hz = 120, post = false) {
         const n = Math.round(seconds * hz);
-        for (let i = 0; i < n; i++) step(1 / hz, mx, my, sprint, shoot);
+        for (let i = 0; i < n; i++) step(1 / hz, mx, my, sprint, shoot, post);
         updateMeter(seconds);
         renderer.render(scene, gameCam.camera);
       },
-      sim(seconds, mx = 0, my = 0, sprint = false, shoot = false, hz = 120) {
+      sim(seconds, mx = 0, my = 0, sprint = false, shoot = false, hz = 120, post = false) {
         const n = Math.max(1, Math.round(seconds * hz));
-        for (let i = 0; i < n; i++) step(1 / hz, mx, my, sprint, shoot);
+        for (let i = 0; i < n; i++) step(1 / hz, mx, my, sprint, shoot, post);
       },
       render() { renderer.render(scene, gameCam.camera); },
       view(pos, look, fov = 35) {

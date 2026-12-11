@@ -12,6 +12,7 @@ export class Input {
     this.usedGamepad = false;
     this.flick = null;               // right-stick flick this frame: { x, y } unit vector (screen right / up)
     this.mod = false;                // LT held: flicks become footwork instead of ball moves
+    this.post = false;               // LB held: post up
     this._rs = { armed: true, peak: 0, x: 0, y: 0, t: 0 };
     target.addEventListener('keydown', (e) => {
       if (e.repeat) return;
@@ -44,7 +45,7 @@ export class Input {
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     this.padHit = false;
     this.flick = null;
-    let mod = false;
+    let mod = false, post = false;
     for (const p of pads) {
       if (!p) continue;
       let gx = p.axes[0] || 0, gy = -(p.axes[1] || 0);
@@ -61,8 +62,9 @@ export class Input {
       if (padSprint) sprint = true;
       if (padShoot) shoot = true;
       const lt = p.buttons[6] ? p.buttons[6].value : 0;
-      mod = lt > 0.3 || !!(p.buttons[4] && p.buttons[4].pressed);
-      if (padSprint || padShoot || mod) this.usedGamepad = true;
+      mod = lt > 0.3;
+      post = !!(p.buttons[4] && p.buttons[4].pressed);        // LB: back to the basket while held
+      if (padSprint || padShoot || mod || post) this.usedGamepad = true;
       // right stick: a move fires the moment the stick is thrown past the gate, in the
       // direction it is travelling; it re-arms when the stick comes back to centre
       const rx = p.axes[2] || 0, ry = -(p.axes[3] || 0);
@@ -83,6 +85,7 @@ export class Input {
     this.sprint = sprint;
     this.shoot = shoot;
     this.mod = mod;
+    this.post = post;
     // short smoothing turns 8-way key taps into continuous stick-like sweeps
     const a = damp(18, dt);
     this.move.x += (x - this.move.x) * a;
