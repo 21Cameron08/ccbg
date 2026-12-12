@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Cam's College Basketball Game</title>
-<meta name="claude:search" content="Cam's College Basketball Game: a 3D college basketball game with two arenas to play in: Launchpad Arena, the blue and black home of the Orlando Orbiters, and Halley Gymnasium, the Cape City Comets' old brick Northeast gym. A main menu (keyboard, mouse, touch or gamepad) leads to a shootaround with a teammate to pass to (you take over whoever catches the ball; without it he spaces the floor, relocates when you drive and cuts to the rim for a give and go), one-on-one against an AI defender who slides, contests and blocks shots, reaches for steals and rebounds misses (a game to 11 by 1s and 2s, or unlimited possessions), a My Player screen to dress your player (shooting sleeve, leg sleeve, tights, three shoe models, headband, each in white, black or blue), an Arenas screen with snapshots, facts and the story of each school and building, the controls list and settings for sound, camera and on-screen hints. You run a player around the court, dribble, use dribble moves, shoot jump shots, layups and dunks from every angle including the baseline, throw down cock-back dunks off one foot or two and swing on the rim, post up with your back to the basket for turnarounds, fadeaways, hook shots and power dunks, from a broadcast or on-court camera. Hold the shot button and release at the top of the jump: a timing meter decides the shot (green always goes in, yellow is a chance, red misses) and the ball plays out with real rim, backboard and net physics.">
+<meta name="claude:search" content="Cam's College Basketball Game: a 3D college basketball game with two arenas to play in: Launchpad Arena, the blue and black home of the Orlando Orbiters, and Halley Gymnasium, the Cape City Comets' old brick Northeast gym. A main menu (keyboard, mouse, touch or gamepad) leads to a shootaround with a teammate to pass to (you take over whoever catches the ball; without it he spaces the floor, relocates when you drive and cuts to the rim for a give and go), one-on-one against an AI defender who slides, contests and blocks shots, reaches for steals and rebounds misses (a game to 11 by 1s and 2s, or unlimited possessions), two-on-two with your teammate against two AI defenders who guard the ball and play off it (sagging toward the ball, helping on drives, closing out, tipping and picking off passes, rebounding as a pair), a My Player screen to dress your player (shooting sleeve, leg sleeve, tights, three shoe models, headband, each in white, black or blue), an Arenas screen with snapshots, facts and the story of each school and building, the controls list and settings for sound, camera and on-screen hints. You run a player around the court, dribble, use dribble moves, shoot jump shots, layups and dunks from every angle including the baseline, throw down cock-back dunks off one foot or two and swing on the rim, post up with your back to the basket for turnarounds, fadeaways, hook shots and power dunks, from a broadcast or on-court camera. Hold the shot button and release at the top of the jump: a timing meter decides the shot (green always goes in, yellow is a chance, red misses) and the ball plays out with real rim, backboard and net physics.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Graduate&family=Barlow+Condensed:wght@500;600&display=swap" rel="stylesheet">
 <style>
@@ -43,7 +43,7 @@
   kbd { font-family: var(--body); font-weight: 600; font-size: 14px; color: var(--chalk); border: 1px solid rgba(242, 244, 248, 0.35); border-radius: 3px; padding: 1px 6px; margin-right: 4px; }
 
   /* main / pause menu: one column on the left, the live gym behind it */
-  .menu { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; overflow-y: auto; touch-action: pan-y; outline: none;
+  .menu { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; overflow-y: auto; scroll-padding-bottom: 64px; touch-action: pan-y; outline: none;
     padding: clamp(18px, 4vh, 44px) clamp(20px, 7vw, 112px) 0;
     background: linear-gradient(90deg, rgba(7, 9, 13, 0.94) 0%, rgba(7, 9, 13, 0.82) 30%, rgba(7, 9, 13, 0.3) 62%, rgba(7, 9, 13, 0.08) 100%);
     transition: opacity 0.35s; }
@@ -208,7 +208,7 @@
   <div class="hud-top">
     <div class="mark">ORLANDO ORBITERS<small><span data-venue="name">Launchpad Arena</span> &middot; <span id="modeName">shootaround</span></small></div>
     <div class="score" id="score" hidden>
-      <div class="sc"><small>You</small><b id="scPts">0</b></div>
+      <div class="sc"><small id="scWho">You</small><b id="scPts">0</b></div>
       <div class="sc-mid" id="scMid">To 11</div>
       <div class="sc them"><small>Stops</small><b id="scStops">0</b></div>
     </div>
@@ -272,6 +272,7 @@
       <div class="items">
         <div class="item" role="menuitem" data-act="play">Shootaround<small>Get loose</small></div>
         <div class="item" role="menuitem" data-act="versus">1 v 1<small>Beat your man</small></div>
+        <div class="item" role="menuitem" data-act="versus2">2 v 2<small>You and a teammate</small></div>
         <div class="item" role="menuitem" data-act="player">My Player<small>Sleeves, shoes, headband</small></div>
         <div class="item" role="menuitem" data-act="arenas">Arenas<small data-venue="name">Launchpad Arena</small></div>
         <div class="item" role="menuitem" data-act="controls">Controls</div>
@@ -285,6 +286,16 @@
       <div class="items">
         <div class="item" role="menuitem" data-act="to11">Game to 11<small>1s and 2s</small></div>
         <div class="item" role="menuitem" data-act="free">Unlimited<small>Play until you&rsquo;re done</small></div>
+        <div class="item gap" role="menuitem" data-act="back">Back</div>
+      </div>
+    </div>
+
+    <div class="screen" data-name="versus2" hidden>
+      <h2>2 v 2</h2>
+      <p>Half court, you and a teammate on offense. You play whoever has the ball. Inside the arc is 1, outside is 2. A steal, a pass picked off, a recovered block, a defensive rebound or the ball out of bounds ends your possession.</p>
+      <div class="items">
+        <div class="item" role="menuitem" data-act="two11">Game to 11<small>1s and 2s</small></div>
+        <div class="item" role="menuitem" data-act="twofree">Unlimited<small>Play until you&rsquo;re done</small></div>
         <div class="item gap" role="menuitem" data-act="back">Back</div>
       </div>
     </div>
@@ -358,7 +369,8 @@
           <tr><td>Post shots</td><td colspan="2">Shoot: turnaround &middot; holding away from the rim: fadeaway &middot; toward it, close: hook &middot; with sprint, closer: two-hand dunk</td></tr>
           <tr><td>Pass</td><td class="c-kb">I</td><td class="c-gp">A / &#10005;</td></tr>
           <tr><td>Passing</td><td colspan="2">Standing: two-hand chest pass &middot; on the run: one-hand push pass &middot; you take over whoever catches it &middot; shoot as it arrives to go straight up</td></tr>
-          <tr><td>Your teammate</td><td colspan="2">In a shootaround he spaces the floor away from the ball &middot; slides to the corner when you drive &middot; cuts to the rim after he passes to you, and now and then on his own</td></tr>
+          <tr><td>Your teammate</td><td colspan="2">In a shootaround and 2 v 2 he spaces the floor away from the ball &middot; slides to the corner when you drive &middot; cuts to the rim after he passes to you, and when his man turns his head to watch the ball</td></tr>
+          <tr><td>2 v 2 defense</td><td colspan="2">The man off the ball sags toward the rim and the ball &middot; steps in front of your drive when you beat your man, which leaves your teammate open &middot; closes out on a pass &middot; a pass thrown through a defender gets tipped or picked off</td></tr>
           <tr><td>Camera</td><td class="c-kb">C</td><td class="c-gp">Y / &#9651;</td></tr>
           <tr><td>Menu</td><td class="c-kb">Esc or P</td><td class="c-gp">Start</td></tr>
         </tbody>

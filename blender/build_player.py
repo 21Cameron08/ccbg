@@ -5,6 +5,8 @@ Animation is procedural in the game, so only the bind pose is exported.
 
   python blender/build_player.py           the Orlando Orbiters player  -> player.glb
   python blender/build_player.py --away    the visiting Cape City Comets -> defender.glb
+  python blender/build_player.py --mate    the second Orbiter            -> mate.glb
+  python blender/build_player.py --away --mate    the second Comet       -> defender2.glb
 
 The Orbiters player also carries his wardrobe: sleeves, tights, a headband and three
 pairs of shoes, each a separate skinned mesh that the game shows, hides and tints.
@@ -39,6 +41,11 @@ if AWAY:
     WORD_FRONT, WORD_BACK, NUMBER, LOGO = "COMETS", "CAPE CITY", "21", "C"
     SOCK, SHOE, SHOE_TRIM = WHITE, "#1b1c21", "#b3202c"
     TAG, OUT = "defender", "defender.glb"
+    if MATE:
+        # the second Comet
+        SKIN, HAIR, NUMBER = "#6f4630", "#120d0a", "4"
+        SHOE, SHOE_TRIM = "#f1f2f4", "#b3202c"
+        TAG, OUT = "defender2", "defender2.glb"
 elif MATE:
     SKIN = "#c99a74"
     HAIR = "#3b2a1d"

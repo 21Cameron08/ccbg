@@ -11,8 +11,9 @@ const RUN = 4.7;                       // his speed with the stick all the way o
  * (`wish`, `sprint`) for him and says where he is headed (`dest`), so a pass can lead him there.
  *
  * He spaces the floor away from the ball, slides to a corner or lifts when the ball is driven,
- * cuts to the rim after giving the ball up or when nothing has happened for a while, and comes
- * to meet a pass that is in the air for him.
+ * cuts to the rim after giving the ball up, when the man guarding him turns his head to the
+ * ball, or when nothing has happened for a while, and comes to meet a pass that is in the air
+ * for him.
  */
 export class OffBall {
   constructor() {
@@ -38,12 +39,16 @@ export class OffBall {
     this.t = 0;
     this.give = gave ? 0.3 : -1;    // give and go: counts down to the cut
     this.crowded = false;            // the ball is standing on his spot
+    this.lostT = 0;                  // how long the man guarding him has had his eyes on the ball
+    this.cutCd = 0;                  // no two cuts back to back
     this.wish.x = this.wish.z = 0;
     this.sprint = false;
   }
 
-  update(dt, me, bh) {
+  /** guard: the defender whose man he is, if anyone is guarding him. */
+  update(dt, me, bh, guard = null) {
     if (me !== this.me) this.reset(me);
+    this.cutCd = Math.max(0, this.cutCd - dt);
     const w = this.wish;
     w.x = w.z = 0;
     this.sprint = false;
@@ -142,6 +147,12 @@ export class OffBall {
     const d = Math.hypot(p.x - me.pos.x, p.z - me.pos.z);
     this._go(me, bh, p.x, p.z, d > 4 ? 1 : 0.72, d > 10);
 
+    // his man has stopped watching him: go backdoor, now
+    this.lostT = guard && guard.lost ? this.lostT + dt : 0;
+    if (this.lostT > 0.22 && this.cutCd <= 0 && d < 2.5 && bh.mode === 'dribble' && !drv && !shotUp && hr > 4.6 && mr > 4.5) {
+      this._cut(ml);
+      return;
+    }
     // a ball that just sits out top gets a backdoor cut sooner or later
     if (d < 0.6 && bh.mode === 'dribble' && !drv && !shotUp && hr > 5 && hr < 10.5 && mr > 4.5) {
       this.idle += dt;
@@ -154,6 +165,8 @@ export class OffBall {
     this.t = 0;
     this.idle = 0;
     this.give = -1;
+    this.lostT = 0;
+    this.cutCd = 3.5;
     if (Math.abs(ml) > 0.4) this.side = Math.sign(ml);
   }
 

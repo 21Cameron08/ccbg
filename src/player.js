@@ -277,6 +277,18 @@ export class Player {
     return true;
   }
 
+  /** A pass in the air gets a hand on it: nobody's ball now. */
+  tip(v, w = { x: 0, y: 0, z: 0 }) {
+    const f = this.free;
+    if (this.mode !== 'free' || !f || f.away || !f.pass) return false;
+    const b = this.ballPos;
+    this.sim.launch({ x: b.x, y: b.y, z: b.z }, v, w);
+    f.pass = false; f.to = null;
+    f.loose = true; f.catchable = false; f.grace = f.t + 0.3; f.since = 0; f.floor = 0; f.passCd = 1.2;
+    this.events.push({ type: 'tipped' });
+    return true;
+  }
+
   /** A dunk is met at the rim before it gets there. */
   stuff(v, w = { x: 0, y: 0, z: 0 }) {
     const ly = this.lay;

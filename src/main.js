@@ -50,7 +50,7 @@ resize();
 const base = import.meta.env.BASE_URL;
 // models default to files beside the page; a hosted build can remap them in assets/models.json
 const files = {
-  arena: 'assets/arena.glb', gym: 'assets/gym.glb', player: 'assets/player.glb', mate: 'assets/mate.glb', defender: 'assets/defender.glb', ball: 'assets/ball.glb',
+  arena: 'assets/arena.glb', gym: 'assets/gym.glb', player: 'assets/player.glb', mate: 'assets/mate.glb', defender: 'assets/defender.glb', defender2: 'assets/defender2.glb', ball: 'assets/ball.glb',
   seats: 'assets/seats.json', gymSeats: 'assets/gym_seats.json',
 };
 for (const a of ARENAS) a.shots.forEach((k, i) => { files[k] = `assets/arenas/${a.id}-${i + 1}.jpg`; });
@@ -58,7 +58,7 @@ const resolveUrl = (u) => (/^(\/|https?:)/.test(u) ? u : base + u);
 const progress = {};
 function setProgress() {
   const vals = Object.values(progress);
-  const p = vals.length ? vals.reduce((a, b) => a + b, 0) / 5 : 0;        // five models open the game
+  const p = vals.length ? vals.reduce((a, b) => a + b, 0) / 6 : 0;        // six models open the game
   $('bar').firstElementChild.style.width = `${Math.round(p * 100)}%`;
 }
 const loader = new GLTFLoader();
@@ -69,7 +69,7 @@ const load = (key) => new Promise((resolve, reject) => {
 });
 
 // `player` is whoever the controls drive: they follow the ball between `you` (My Player) and `mate`
-let player, you, mate, defender, versus, ball, blobPlayer, blobMate, blobDef, blobBall, nets = [], ready = false;
+let player, you, mate, defender, defender2, defenders = [], versus, ball, blobPlayer, blobMate, blobDef, blobDef2, blobBall, nets = [], ready = false;
 // 'boot' while loading, 'menu' on the main menu (the gym idles behind it), 'play', 'pause'
 let mode = 'boot';
 const HOME = { x: -2.2, z: 1.6 };
@@ -81,8 +81,8 @@ async function boot() {
     Object.assign(files, remap);
   } catch (e) { /* no remap: use the defaults */ }
   if (!ARENAS.some((a) => a.id === settings.arena)) settings.arena = ARENAS[0].id;
-  const [playerGltf, defGltf, ballGltf, mateGltf] = await Promise.all([
-    load('player'), load('defender'), load('ball'), load('mate'), fetchArena(settings.arena),
+  const [playerGltf, defGltf, ballGltf, mateGltf, def2Gltf] = await Promise.all([
+    load('player'), load('defender'), load('ball'), load('mate'), load('defender2'), fetchArena(settings.arena),
   ]);
 
   ball = ballGltf.scene.children[0];
@@ -100,28 +100,33 @@ async function boot() {
   mate.reset(MATE_SPOT.x, MATE_SPOT.z, Math.PI / 2, true);
   scene.add(mate.group);
 
-  // the visiting defender waits out of sight until a one-on-one starts
+  // the visiting defenders wait out of sight until a game starts
   defender = new Defender(defGltf.scene);
-  defender.reset(6, 0, -Math.PI / 2);
-  defender.update(1 / 60, player, false);
-  defender.group.visible = false;
-  scene.add(defender.group);
-  versus = new Versus(player, defender);
+  defender2 = new Defender(def2Gltf.scene);
+  defenders = [defender, defender2];
+  defenders.forEach((d, i) => {
+    d.reset(6, i * 2, -Math.PI / 2);
+    d.update(1 / 60, player, false);
+    d.group.visible = false;
+    scene.add(d.group);
+  });
+  versus = new Versus([you, mate], defenders);
 
   blobPlayer = makeBlob(1.5);
   blobMate = makeBlob(1.5);
   blobDef = makeBlob(1.5);
-  blobDef.visible = false;
+  blobDef2 = makeBlob(1.5);
+  blobDef.visible = blobDef2.visible = false;
   blobBall = makeBlob(0.5);
-  scene.add(blobPlayer, blobMate, blobDef, blobBall);
+  scene.add(blobPlayer, blobMate, blobDef, blobDef2, blobBall);
 
   // settle the pose, then open the building
   dress();
   for (let i = 0; i < 30; i++) player.update(1 / 60, { x: 0, z: 0 }, false);
   await useArena(settings.arena);
-  defender.group.visible = true;
+  for (const d of defenders) d.group.visible = true;
   renderer.compile(scene, gameCam.camera);
-  defender.group.visible = false;
+  for (const d of defenders) d.group.visible = false;
   setTeam(false);
   gameCam.update(0, player);
   renderer.compile(scene, gameCam.camera);
@@ -155,7 +160,7 @@ async function useArena(id) {
     if (k !== a.id && o.key.shadow.map) { o.key.shadow.map.dispose(); o.key.shadow.map = null; }
   }
   if (!nets.length) nets = makeNets(scene, v.netSource);
-  if (!v.env) v.env = bakeEnvironment(scene, renderer, [you.group, mate.group, defender.group, ball, blobPlayer, blobMate, blobDef, blobBall]);
+  if (!v.env) v.env = bakeEnvironment(scene, renderer, [you.group, mate.group, defender.group, defender2.group, ball, blobPlayer, blobMate, blobDef, blobDef2, blobBall]);
   scene.environment = v.env;
   scene.environmentIntensity = a.look.env;
   renderer.toneMappingExposure = a.look.exposure;
@@ -218,8 +223,8 @@ async function chooseArena(id) {
 }
 
 /**
- * Everyone to their spots. on: the teammate is on the floor (a shootaround); otherwise it is
- * just you, with the ball.
+ * Everyone to their spots. on: the teammate is on the floor (a shootaround, or two on two);
+ * otherwise it is just you, with the ball.
  */
 function setTeam(on) {
   player = you;
@@ -287,9 +292,9 @@ const menu = new Menu($('menu'), {
     if (name === 'play') play('shoot');
     else if (name === 'arenas') { menu.show(name, true); fetchArena(ARENAS.find((a) => a.id !== settings.arena).id).catch(() => {}); }
     else if (name === 'arena') chooseArena(item.dataset.arena);
-    else if (name === 'to11' || name === 'free') play(name);
+    else if (name === 'to11' || name === 'free' || name === 'two11' || name === 'twofree') play(name);
     else if (name === 'again') { mode = 'menu'; play(game); }
-    else if (name === 'versus') menu.show(name, true);
+    else if (name === 'versus' || name === 'versus2') menu.show(name, true);
     else if (name === 'resume') play();
     else if (name === 'pause') pause();
     else if (name === 'quit') quit();
@@ -307,8 +312,8 @@ const syncMenu = () => {
 };
 
 /**
- * Onto the floor. kind 'shoot' (shootaround), 'to11' or 'free' (one on one) starts that from
- * the main menu; no kind comes back from a pause.
+ * Onto the floor. kind 'shoot' (shootaround), 'to11' or 'free' (one on one), 'two11' or
+ * 'twofree' (two on two) starts that from the main menu; no kind comes back from a pause.
  */
 function play(kind) {
   if (!ready || mode === 'play' || mode === 'final') return;
@@ -316,8 +321,9 @@ function play(kind) {
   const fresh = mode === 'menu';
   if (fresh) {
     game = kind || 'shoot';
-    setTeam(game === 'shoot');
-    if (game === 'shoot') versus.end(); else versus.start(game);
+    const two = TWOS.has(game);
+    setTeam(game === 'shoot' || two);
+    if (game === 'shoot') versus.end(); else versus.start(game === 'to11' || game === 'two11' ? 'to11' : 'free', two);
     setScore();
     callEl.classList.remove('on');
   }
@@ -354,9 +360,13 @@ function quit() {
 
 // ----------------------------------------------------------- one on one ---
 const scoreEl = $('score'), callEl = $('call'), wipeEl = $('wipe');
-let game = 'shoot';             // 'shoot' | 'to11' | 'free'
+let game = 'shoot';             // 'shoot' | 'to11' | 'free' (one on one) | 'two11' | 'twofree' (two on two)
 let callTimer = 0;
-const MODE_NAME = { shoot: 'shootaround', to11: '1 v 1 \u00b7 game to 11', free: '1 v 1 \u00b7 unlimited' };
+const TWOS = new Set(['two11', 'twofree']);
+const MODE_NAME = {
+  shoot: 'shootaround', to11: '1 v 1 \u00b7 game to 11', free: '1 v 1 \u00b7 unlimited',
+  two11: '2 v 2 \u00b7 game to 11', twofree: '2 v 2 \u00b7 unlimited',
+};
 /** Repaint the scoreboard. */
 function setScore() {
   const on = game !== 'shoot', st = versus.stats;
@@ -365,7 +375,8 @@ function setScore() {
   if (!on) return;
   $('scPts').textContent = st.pts;
   $('scStops').textContent = st.stops;
-  $('scMid').textContent = game === 'to11' ? 'To 11' : `Poss ${st.poss}`;
+  $('scMid').textContent = versus.kind === 'to11' ? 'To 11' : `Poss ${st.poss}`;
+  $('scWho').textContent = versus.two ? 'Orbiters' : 'You';
 }
 /** A word in the middle of the screen: +2, STEAL, BLOCKED. */
 function call(text, tone) {
@@ -378,7 +389,7 @@ function gameOver() {
   const st = versus.stats;
   const pct = st.fga ? Math.round(100 * st.fgm / st.fga) : 0;
   $('finalLine').textContent = `${st.pts} points in ${st.poss} possessions`;
-  $('finalStats').textContent = `${st.fgm} of ${st.fga} shooting (${pct}%) \u00b7 ${st.twos} from deep \u00b7 ${st.stops} stops: ${st.dreb} rebounds, ${st.steals} steals, ${st.blocks} blocks`;
+  $('finalStats').textContent = `${st.fgm} of ${st.fga} shooting (${pct}%) \u00b7 ${st.twos} from deep${versus.two ? ` \u00b7 ${st.ast} assist${st.ast === 1 ? '' : 's'}` : ''} \u00b7 ${st.stops} stops: ${st.dreb} rebounds, ${st.steals} steals, ${st.blocks} blocks`;
   mode = 'final';
   versus.wipe = 0;
   wipeEl.style.opacity = 0;
@@ -465,8 +476,12 @@ function updateMeter(dt) {
     meter.judged = false;
     // in 1 v 1 it rides on the side of the shooter the defender is not on
     _mr.setFromMatrixColumn(gameCam.camera.matrixWorld, 0);
-    const dfx = defender.pos.x - player.pos.x, dfz = defender.pos.z - player.pos.z;
-    meter.side = game !== 'shoot' && Math.hypot(dfx, dfz) < 3 && dfx * _mr.x + dfz * _mr.z > 0 ? -1 : 1;
+    let dfx = 0, dfz = 0, dfd = 3;
+    for (const d of versus.active ? versus.D : []) {
+      const x = d.pos.x - player.pos.x, z = d.pos.z - player.pos.z, l = Math.hypot(x, z);
+      if (l < dfd) { dfd = l; dfx = x; dfz = z; }
+    }
+    meter.side = dfx * _mr.x + dfz * _mr.z > 0 ? -1 : 1;
     meterEl.className = meter.side < 0 ? 'meter on flip' : 'meter on';
     meterLabel.textContent = '';
   }
@@ -545,7 +560,7 @@ function step(dt, mx, my, sprint, shoot, post = false, flashy = false) {
   player.update(dt, wish, sprint, shoot, post, flashy);
   hear(player.events);
   if (other) {
-    offBall.update(dt, other, player);
+    offBall.update(dt, other, player, versus.active ? versus.D.find((d) => d.man === other) : null);
     other.update(dt, offBall.wish, offBall.sprint);
     hear(other.events);
     // the controls follow the ball; whoever gave it up goes to work without it
@@ -573,17 +588,23 @@ function step(dt, mx, my, sprint, shoot, post = false, flashy = false) {
         else if (ev.name === 'squeak') audio.squeak(ev.strength);
         else if (ev.name === 'slap') audio.pad(ev.strength);
         else if (ev.name === 'bump') audio.pad(ev.strength * 0.5);
-      } else if (ev.type === 'check') { gameCam.snap = true; postKey = false; shootArmed = false; meter.shot = null; meterEl.classList.remove('on'); }
-      else if (ev.type === 'over') ended = true;
+      } else if (ev.type === 'check') {
+        // the ball goes back to My Player at the top
+        if (player !== you) { player = you; offBall.reset(mate); }
+        gameCam.snap = true; postKey = false; shootArmed = false; meter.shot = null; meterEl.classList.remove('on');
+      } else if (ev.type === 'over') ended = true;
     }
     if (versus.events.length) setScore();
     wipeEl.style.opacity = versus.wipe.toFixed(3);
-    blobDef.position.set(defender.pos.x, 0.006, defender.pos.z);
-    const ds = 1 + defender.jumpY * 0.5;
-    blobDef.scale.set(ds, ds, 1);
-    blobDef.material.opacity = clamp(1 - defender.jumpY * 0.9, 0.4, 1);
+    for (const [d, blob] of [[defender, blobDef], [defender2, blobDef2]]) {
+      blob.position.set(d.pos.x, 0.006, d.pos.z);
+      const ds = 1 + d.jumpY * 0.5;
+      blob.scale.set(ds, ds, 1);
+      blob.material.opacity = clamp(1 - d.jumpY * 0.9, 0.4, 1);
+    }
   }
   blobDef.visible = versus.active;
+  blobDef2.visible = versus.active && versus.two;
   const loose = player.mode === 'free' && !(player.free && player.free.away);
   if (loose) { ballVel.x = player.ballVel.x; ballVel.y = player.ballVel.y; ballVel.z = player.ballVel.z; }
   for (const net of nets) net.update(dt, loose ? player.ballPos : null, ballVel);
@@ -694,7 +715,7 @@ boot().then(() => {
     // deterministic stepping hooks for automated checks
     if (!TEST_MENU) { mode = 'play'; menu.close(); gameCam.snap = true; }
     window.__game = {
-get player() { return player; }, you, mate, setTeam, offBall, defender, versus, gameCam, scene, renderer, THREE, get nets() { return nets; }, ball, flick, MOVE, HOP, tick, input, menu, settings, audio,
+get player() { return player; }, you, mate, setTeam, offBall, defender, defender2, defenders, versus, gameCam, scene, renderer, THREE, get nets() { return nets; }, ball, flick, MOVE, HOP, tick, input, menu, settings, audio,
       get mode() { return mode; },
       get game() { return game; },
       start(kind) { mode = 'menu'; play(kind); },
