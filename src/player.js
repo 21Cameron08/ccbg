@@ -128,6 +128,7 @@ export class Player {
     this.mate = null;                     // the other Orbiter on the floor, when there is one
     this.thr = null;                      // pass in progress
     this.ready = 0;                       // 0..1: hands up for a pass on its way
+    this.dest = null;                     // where he is running to without the ball, if anywhere: a pass leads him no further
     this.shot = null;
     this.lay = null;                      // layup in progress
     this.free = null;
@@ -135,6 +136,7 @@ export class Player {
     this.catchT = 1;
     this.catchDur = 0.24;
     this.catchK = { a: 0, b: 0, t: 1, tau: 0.045 };   // decaying height offset after a catch
+    this.quick = false;                   // a pass just caught in both hands: it can go straight up without a dribble
     // --- ball hand + moves
     this.hand = -1;                       // -1 right, +1 left
     this.handS = -1;                      // smoothed copy: drives the stance
@@ -187,7 +189,7 @@ export class Player {
     if (!shoot) this._wantShot = false;
     const mvBusy = !!this.mv && this.mv.phase !== 'done';
     // a shot waits for the ball to be in a hand and, out of a hop, for the lead foot to be down
-    if (this._wantShot && !this.shot && !this.lay && this.mode === 'dribble' && this.catchT >= 1 && !mvBusy
+    if (this._wantShot && !this.shot && !this.lay && this.mode === 'dribble' && (this.catchT >= 1 || this.quick) && !mvBusy
       && !(this.hop && this.hop.t < this.hop.T * 0.84)) {
       this._wantShot = false;
       const hopped = !!this.hop;
@@ -310,10 +312,11 @@ export class Player {
     this._wantShot = false; this._held = false;
     this.posting = false; this.postW = 0;
     this.ready = 0;
+    this.dest = null;
     this.mode = off ? 'off' : 'dribble';
     this.hand = this.handS = -1;
     this.hb.L.w = 0; this.hb.R.w = 1;
-    this.catchT = 1; this.catchK.t = 1;
+    this.catchT = 1; this.catchK.t = 1; this.quick = false;
     this.jumpY = 0; this.hopW = 0;
     this.dribble = 0.2;
     const bp = this.ballPolar;
@@ -380,11 +383,19 @@ export class Player {
     // at his chest, a little on the passer's side of it, and out in front of where he is going
     // a short one is on a line; the further it has to go the more it is thrown, and the higher it hangs
     const time = (dd) => clamp(dd / lerp(PASS.speed, PASS.long, saturate((dd - 8) / 14)), 0.16, 2.4);
+    // where he will be by then: on his way to wherever he is going, and no further than that
+    const at = { x: 0, z: 0 };
+    const lead = (T) => {
+      at.x = to.pos.x + to.vel.x * T; at.z = to.pos.z + to.vel.z * T;
+      const g = to.dest;
+      if (g && to.speed * T > Math.hypot(g.x - to.pos.x, g.z - to.pos.z)) { at.x = g.x; at.z = g.z; }
+    };
     let T = time(Math.hypot(to.pos.x - p0.x, to.pos.z - p0.z));
-    let tx = to.pos.x + to.vel.x * T, tz = to.pos.z + to.vel.z * T;
-    let dx = tx - p0.x, dz = tz - p0.z, d = Math.hypot(dx, dz) || 1;
+    lead(T);
+    let dx = at.x - p0.x, dz = at.z - p0.z, d = Math.hypot(dx, dz) || 1;
     T = time(d);
-    tx = to.pos.x + to.vel.x * T; tz = to.pos.z + to.vel.z * T;
+    lead(T);
+    const tx = at.x, tz = at.z;
     dx = tx - p0.x; dz = tz - p0.z; d = Math.hypot(dx, dz) || 1;
     const back = Math.min(0.28, d * 0.4);
     const tg = { x: tx - dx / d * back, y: PASS.chest, z: tz - dz / d * back };
@@ -393,7 +404,7 @@ export class Player {
     th.released = true; th.relT = th.t;
     this.mode = 'free';
     // nobody else's until it has had time to get there; after that it is a loose ball
-    this.free = { t: 0, shot: false, hoop: this._hoopIdx(), resolved: true, made: false, since: 0, floor: 0, catchable: false, passCd: T + 1.2, loose: true, grace: T + 0.3, pass: true, to, T };
+    this.free = { t: 0, shot: false, hoop: this._hoopIdx(), resolved: true, made: false, since: 0, floor: 0, catchable: false, passCd: T + 1.2, loose: true, grace: T + 0.3, pass: true, to, T, at };
     this.ball.scale.set(1, 1, 1);
     this.events.push({ type: 'throw', strength: saturate(d / 9) });
   }
@@ -1153,7 +1164,8 @@ export class Player {
     bp.rS.x = clamp(Math.hypot(dx, dz), 0.2, 0.9); bp.rS.v = 0;
     bp.aS.x = Math.atan2(dx, dz); bp.aS.v = 0;
     this.catchT = 0;
-    this.catchDur = pass ? 0.3 : 0.24;
+    this.catchDur = pass ? lerp(0.3, 0.17, saturate((this.speed - 1.5) / 3.5)) : 0.24;     // caught on the run it goes straight down
+    this.quick = pass;
     this.dribble = 0;
     this.curve.sample(0, this.sample);
     this._catchOffset(this.ballPos.y - this.sample.y, 0, pass ? 0.075 : 0.045);
@@ -1330,13 +1342,12 @@ export class Player {
         targetHeading = run + clamp(angleDelta(run, targetHeading), -1.2, 1.2);
       }
       omega = 17;
+    } else if (this.mode === 'off' && this.mate && (mag < 0.6 ? this.speed < 3.2 : this.ready > 0.5 && this.speed < 2.2)) {
+      // without the ball, standing or sliding a step or two: square to wherever it is
+      targetHeading = Math.atan2(this.mate.ballPos.x - p.x, this.mate.ballPos.z - p.z);
+      omega = 8;
     } else if (mag > 0.1) targetHeading = Math.atan2(wish.x, wish.z);
     else if (this.speed > 1.2) targetHeading = Math.atan2(vel.x, vel.z);
-    else if (this.mode === 'off' && this.mate) {
-      // standing without the ball: square to wherever it is
-      targetHeading = Math.atan2(this.mate.ballPos.x - p.x, this.mate.ballPos.z - p.z);
-      omega = 7;
-    }
     const hs = this.headingS;
     spring(hs, hs.x + angleDelta(hs.x, targetHeading), omega, dt);
     hs.v = clamp(hs.v, -13, 13);
@@ -1504,6 +1515,7 @@ export class Player {
     }
     if (this.catchT < 1) {
       this.catchT = Math.min(1, this.catchT + dt / this.catchDur);
+      if (this.catchT >= 1) this.quick = false;
       const k = smoothstep(0, 1, this.catchT);
       squash *= k; spin = k;
     }

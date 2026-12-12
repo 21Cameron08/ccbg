@@ -4,6 +4,7 @@ import { Input } from './input.js';
 import { Player, setObstacles } from './player.js';
 import { Defender, setLevel, DEF } from './defender.js';
 import { Versus } from './versus.js';
+import { OffBall } from './offball.js';
 import { GameCamera, CAMERAS } from './camera.js';
 import { GameAudio } from './audio.js';
 import { Menu } from './menu.js';
@@ -33,6 +34,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x05060a);
 const gameCam = new GameCamera(1);
 const input = new Input(window);
+const offBall = new OffBall();           // moves whichever Orbiter does not have the ball
 const audio = new GameAudio();
 
 function resize() {
@@ -227,6 +229,7 @@ function setTeam(on) {
   document.body.classList.toggle('team', on);
   you.reset(HOME.x, HOME.z);
   mate.reset(MATE_SPOT.x, MATE_SPOT.z, Math.atan2(HOME.x - MATE_SPOT.x, HOME.z - MATE_SPOT.z), true);
+  offBall.reset(mate);
 }
 
 // ---------------------------------------------------------------- menu ---
@@ -513,7 +516,6 @@ function flick(fx, fy, mod) {
 }
 
 const ballVel = { x: 0, y: 0, z: 0 };
-const STILL = { x: 0, z: 0 };
 let ended = false;              // the game just ended: show the final screen after this frame
 function hear(events) {
   for (const ev of events) {
@@ -541,10 +543,20 @@ function step(dt, mx, my, sprint, shoot, post = false) {
   player.update(dt, wish, sprint, shoot, post);
   hear(player.events);
   if (other) {
-    other.update(dt, STILL, false);
+    offBall.update(dt, other, player);
+    other.update(dt, offBall.wish, offBall.sprint);
     hear(other.events);
-    // the controls follow the ball
-    if (player.mode === 'off' && other.mode !== 'off') { player = other; postKey = false; }
+    // the controls follow the ball; whoever gave it up goes to work without it
+    if (player.mode === 'off' && other.mode !== 'off') {
+      offBall.reset(player, other.events.some((ev) => ev.type === 'catch' && ev.pass));
+      player = other; postKey = false;
+      player.dest = null;
+    }
+    // two bodies, two spots on the floor: the one without the ball gives way
+    const off = player.mate, sx = off.pos.x - player.pos.x, sz = off.pos.z - player.pos.z, sd = Math.hypot(sx, sz);
+    if (sd < 0.62 && sd > 1e-3 && !off.airborne && !player.airborne) {
+      off.pos.x += sx / sd * (0.62 - sd); off.pos.z += sz / sd * (0.62 - sd);
+    }
     blobMate.position.set(mate.pos.x, 0.006, mate.pos.z);
     const ms = 1 + mate.jumpY * 0.5;
     blobMate.scale.set(ms, ms, 1);
@@ -678,7 +690,7 @@ boot().then(() => {
     // deterministic stepping hooks for automated checks
     if (!TEST_MENU) { mode = 'play'; menu.close(); gameCam.snap = true; }
     window.__game = {
-get player() { return player; }, you, mate, setTeam, defender, versus, gameCam, scene, renderer, THREE, get nets() { return nets; }, ball, flick, MOVE, HOP, tick, input, menu, settings, audio,
+get player() { return player; }, you, mate, setTeam, offBall, defender, versus, gameCam, scene, renderer, THREE, get nets() { return nets; }, ball, flick, MOVE, HOP, tick, input, menu, settings, audio,
       get mode() { return mode; },
       get game() { return game; },
       start(kind) { mode = 'menu'; play(kind); },
