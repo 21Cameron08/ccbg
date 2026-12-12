@@ -173,7 +173,7 @@ export class Player {
    * shoot: true while the shot button is held.
    * post: true while the player wants his back to the basket.
    */
-  update(dt, wish, sprint, shoot = false, post = false) {
+  update(dt, wish, sprint, shoot = false, post = false, flashy = false) {
     this.time += dt;
     this.events.length = 0;
     {
@@ -198,7 +198,7 @@ export class Player {
       // out of the post it is a turnaround, fadeaway, hook or dunk; attacking the rim on the move
       // is a layup; anything else is a jumper
       if (this.posting) this._startPostShot(wish, sprint);
-      else if (hopped || !this._startLayup(wish, sprint)) this._startShot();
+      else if (hopped || !this._startLayup(wish, sprint, flashy)) this._startShot();
       this.posting = false;
     }
     const bf = this._buf;
@@ -778,27 +778,36 @@ export class Player {
   /**
    * A one-foot layup, if the player is attacking the rim: on the move, heading at the
    * basket with the stick pushed that way, and close enough for the steps to fit.
+   * With the turbo down and room to take off it is a dunk; `flashy` asks for the cock-back.
    * Returns false when it should be a jump shot instead.
    */
-  _startLayup(wish, sprint = false) {
+  _startLayup(wish, sprint = false, flashy = false) {
     const hoop = this._hoopIdx(), h = HOOPS[hoop];
     const dx = h.cx - this.pos.x, dz = h.cz - this.pos.z;
     const d0 = Math.hypot(dx, dz), v0 = this.speed;
-    if (v0 < 2.4 || d0 < 1.7 || d0 > 6.6) return false;
-    const rx = dx / d0, rz = dz / d0;
-    if ((this.vel.x * rx + this.vel.z * rz) / v0 < 0.57) return false;            // not going at it
+    if (v0 < 2.4 || d0 < 0.3) return false;
+    // where he is around the rim: straight on, on a wing, or along the baseline
+    const out = h.sg * dx, across = -h.sg * dz;          // in front of the rim (+ toward mid-court), to its right as he faces it
+    if (out < -0.2 && Math.abs(across) < 1.15) return false;                      // behind the backboard
+    // from the baseline the finish is still on the open side of the rim: he runs to that spot
+    const phi = clamp(Math.atan2(across, out), -DUNK.wide * DEG, DUNK.wide * DEG);
+    const rx = h.sg * Math.cos(phi), rz = -h.sg * Math.sin(phi);                  // from where he finishes, toward the rim
+    const lx0 = h.cx - rx * LAY_RB - this.pos.x, lz0 = h.cz - rz * LAY_RB - this.pos.z, ll = Math.hypot(lx0, lz0);
+    const dL = ll + LAY_RB;
+    if (dL < 1.7 || dL > 6.6) return false;
+    const gx = lx0 / ll, gz = lz0 / ll;                                           // the way he has to go
+    if ((this.vel.x * gx + this.vel.z * gz) / v0 < 0.57) return false;            // not going at it
     const wm = Math.hypot(wish.x, wish.z);
-    if (wm < 0.3 || (wish.x * rx + wish.z * rz) / wm < 0.42) return false;        // stick isn't asking for it
-    if (h.sg * rx < 0.26) return false;                                           // from behind the backboard
+    if (wm < 0.3 || (wish.x * gx + wish.z * gz) / wm < 0.42) return false;        // stick isn't asking for it
     // a defender standing in the lane closes it: no laying it up through his chest
     // (right at the rim there is no run-up left to block: go up into him and take the contest)
-    for (const b of d0 > 2.5 ? this.blockers : []) {
+    for (const b of dL > 2.5 ? this.blockers : []) {
       const bx = b.pos.x - this.pos.x, bz = b.pos.z - this.pos.z;
-      const al = bx * rx + bz * rz, lat = Math.abs(bx * rz - bz * rx);
-      if (al > 0.2 && al < Math.min(d0 - 0.4, 3.2) && lat < 0.58) return false;
+      const al = bx * gx + bz * gz, lat = Math.abs(bx * gz - bz * gx);
+      if (al > 0.2 && al < Math.min(dL - 0.4, 3.2) && lat < 0.58) return false;
     }
     // outside hand on either side of the rim; down the middle it stays in the hand that has it
-    const side = -h.sg * rz;                       // + : the player is to the right of the rim as they face it
+    const side = Math.sin(phi);                    // + : the player is to the right of the rim as they face it
     const strong = Math.abs(side) > 0.24;
     const hand0 = strong ? (side > 0 ? -1 : 1) : this.hand;
     // takeoff foot is the one opposite the shooting hand; the strides are stretched or chopped to land it
@@ -807,35 +816,40 @@ export class Player {
     const tries = strong ? [[hand0, false], [hand0, true], [-hand0, false], [-hand0, true]]
       : [[hand0, false], [-hand0, false], [hand0, true], [-hand0, true]];
     // flying in with the turbo down is a dunk, if there is room to take off; otherwise lay it up
-    // straight down the lane it goes up in both hands, chest square to the rim; from an angle, one
-    let ap = null, hand = hand0, dunk = false, d = d0, ux = rx, uz = rz;
-    const two = Math.abs(side) < DUNK.two, off = two ? 0 : 0.19;
+    // straight down the lane it goes up in both hands, chest square to the rim; from an angle, one.
+    // The cock-back goes up the same way, off two feet with both hands or off one foot with one.
+    const straight = Math.abs(side) < DUNK.two;
+    const canDunk = sprint && v0 >= 5.4;
+    const kinds = !canDunk ? ['layup'] : !flashy ? ['dunk', 'layup'] : straight ? ['cock2', 'cock1', 'dunk', 'layup'] : ['cock1', 'cock2', 'dunk', 'layup'];
+    let ap = null, hand = hand0, style = 'layup', d = dL, ux = gx, uz = gz, two = false;
     const BD = { x: 0, z: 0 };
-    for (const kind of sprint && v0 >= 5.4 ? ['dunk', 'layup'] : ['layup']) {
+    for (const kind of kinds) {
+      two = kind === 'cock2' || (kind === 'dunk' && straight);
+      const rB = kind === 'layup' ? LAY_RB : DUNK.rB, off = kind === 'layup' || two ? 0 : 0.19;
       for (const [hd, loose] of tries) {
-        if (kind === 'dunk') {
-          // the dunking shoulder, not the chest, runs under the rim
-          BD.x = h.cx - rx * DUNK.rB - rz * hd * off; BD.z = h.cz - rz * DUNK.rB + rx * hd * off;
-          const bx = BD.x - this.pos.x, bz = BD.z - this.pos.z, bl = Math.hypot(bx, bz);
-          ux = bx / bl; uz = bz / bl; d = bl + DUNK.rB;
-        } else {
-          ux = rx; uz = rz; d = d0;
-          BD.x = h.cx - rx * LAY_RB; BD.z = h.cz - rz * LAY_RB;
-        }
-        ap = layupApproach(d, v0, gapOf(hd), c, loose, kind);
-        if (ap) { hand = hd; dunk = kind === 'dunk'; break; }
+        // the dunking shoulder, not the chest, runs under the rim
+        BD.x = h.cx - rx * rB - rz * hd * off; BD.z = h.cz - rz * rB + rx * hd * off;
+        const bx = BD.x - this.pos.x, bz = BD.z - this.pos.z, bl = Math.hypot(bx, bz);
+        ux = bx / bl; uz = bz / bl; d = bl + rB;
+        ap = layupApproach(d, v0, gapOf(hd), c, loose, kind === 'layup' ? 'layup' : kind === 'cock2' ? 'power' : 'dunk');
+        if (ap) { hand = hd; style = kind; break; }
       }
       if (ap) break;
     }
-    if (!ap || (!dunk && d0 > 5.9)) return false;
+    const dunk = style !== 'layup';
+    if (!ap || (!dunk && dL > 5.9)) return false;
     const air = ap.vAir * ap.tRel;
-    const sideDeg = Math.acos(clamp(h.sg * rx, -1, 1)) / DEG;
+    const sideDeg = Math.abs(phi) / DEG;
+    // coming along the baseline he is not running at the rim: the shoulders open to it in the air
+    const skew = angleDelta(Math.atan2(ux, uz), Math.atan2(rx, rz));
     const ly = this.lay = {
-      t: 0, hoop, dist: d0, hand, foot: hand < 0 ? 'L' : 'R', dunk,
+      t: 0, hoop, dist: d0, hand, foot: hand < 0 ? 'L' : 'R', dunk, style,
+      cock: style === 'cock1' || style === 'cock2', both: style === 'cock2',
       Tg: ap.Tg, ts: ap.Tg - LAY.plant, Ta: ap.Ta, Tl: ap.Tg + ap.Ta, end: ap.Tg + ap.Ta + (dunk ? DUNK.recover : LAY.recover),
       t0: ap.Tg - 0.30, ideal: ap.Tg + LAY.ideal, auto: ap.Tg + LAY.auto,
       v0, vT: ap.vT, vAir: ap.vAir, vz0: ap.vz0, gLeft: ap.gap,
       dir: { x: ux, z: uz }, airDir: { x: ux, z: uz },
+      turn: Math.abs(skew) > 0.2 ? clamp(skew, -0.85, 0.85) : 0,
       PT: { x: BD.x - ux * air, z: BD.z - uz * air },
       RB: { x: BD.x, z: BD.z },
       win: layWindows(v0, sideDeg), green0: 0, contest: 0, from: { x: this.pos.x, z: this.pos.z },
@@ -852,7 +866,7 @@ export class Player {
     }
     ly.green0 = ly.win.green;
     this.mode = 'hands';
-    this.events.push({ type: 'shotStart', layup: !dunk, dunk });
+    this.events.push({ type: 'shotStart', layup: !dunk, dunk, style });
     return true;
   }
 
@@ -916,7 +930,7 @@ export class Player {
 
   /** Hips below standing height through the layup: sink onto the plant foot, drive up, absorb the landing. */
   _layCrouch(t) {
-    const ly = this.lay, dip = ly.dunk ? 0.24 : 0.2, dipT = ly.ts + 0.07, absorb = 0.13;
+    const ly = this.lay, dip = ly.both ? 0.3 : ly.dunk ? 0.24 : 0.2, dipT = ly.ts + 0.07, absorb = 0.13;
     if (t < ly.ts) return lerp(ly.c0, 0.15, smoothstep(0, Math.max(ly.ts, 0.05), t));
     if (t < dipT) return lerp(0.15, dip, smoothstep(ly.ts, dipT, t));
     if (t < ly.Tg) {
@@ -936,6 +950,22 @@ export class Player {
       // tucked, swung up and cocked behind the head, then thrown down through the rim
       const a = smoothstep(ly.ts - 0.03, ly.Tg + 0.03, t), b = smoothstep(ly.Tg - 0.04, ly.Tg + 0.26, t);
       out.set(h * 0.2, 1.06 - (this.crouch - 0.12) * 0.7, 0.21);
+      if (ly.cock) {
+        // the cock-back: up over the top, then wound all the way back behind the head
+        const b1 = smoothstep(ly.Tg - 0.05, ly.Tg + 0.17, t), b2 = smoothstep(ly.Tg + 0.11, ly.Tg + 0.31, t);
+        if (ly.two) {
+          out.lerp(_p1.set(h * 0.06, 1.34, 0.3), a);
+          out.lerp(_p1.set(0, sh.y + 0.55, 0.12), b1);
+          out.lerp(_p1.set(0, sh.y + 0.43, sh.z - 0.31), b2);
+        } else {
+          out.lerp(_p1.set(h * 0.22, 1.36, 0.29), a);
+          out.lerp(_p1.set(sh.x + h * 0.03, sh.y + 0.6, sh.z - 0.06), b1);
+          out.lerp(_p1.set(sh.x + h * 0.07, sh.y + 0.4, sh.z - 0.37), b2);
+        }
+        const k = smoothstep(ly.tD - 0.13, ly.tD, t);
+        this._local(ly.S, _p2); _p2.y -= this.jumpY;
+        return out.lerp(_p2, k * k);
+      }
       if (ly.two) {
         // both hands: up the middle of the chest to over the forehead
         out.lerp(_p1.set(h * 0.06, 1.34, 0.3), a);
@@ -992,18 +1022,21 @@ export class Player {
     this.free = { t: 0, shot: true, hoop: ly.hoop, resolved: false, made: false, since: 0, floor: 0, catchable: false, passCd: 0 };
     this.ball.scale.set(1, 1, 1);
     this.events.push({ type: 'release', zone: off ? 'red' : 'green', kind: 'dunk', dunk: true });
-    if (!off) this.events.push({ type: 'dunk', strength: 1, two: !!ly.two });
+    if (!off) this.events.push({ type: 'dunk', strength: 1, two: !!ly.two, cock: !!ly.cock });
   }
 
   /** Still holding the button with a hand on the iron: the body becomes a weight on the end of that arm. */
   _grabRim() {
     const ly = this.lay;
-    const leg = (w, z, v) => ({ a: 0, v, b: 0.25, bv: 0, w, z });
+    // a cock-back is thrown down with the whole body: it carries him through under the rim and back
+    const big = !!ly.cock, kb = big ? 1.5 : 1;
+    const leg = (w, z, v) => ({ a: 0, v: v * kb, b: 0.25, bv: 0, w, z });
     ly.hang = {
       phase: 'hang', t: 0, dropT: 0,
-      s: 0, sv: clamp(0.42 * ly.vAir0, 1.2, 1.9), sa: 0,      // fore-aft swing (rad, + = feet forward)
-      r: 0, rv: ly.two ? 0 : -ly.hand * 0.5,                  // side to side
-      psi: 0, pv: ly.two ? 0 : ly.hand * 1.5,                 // twist under the one arm; two hands hold him square
+      s: 0, sv: big ? clamp(0.5 * ly.vAir0 + 1.5, 2.5, 3.1) : clamp(0.42 * ly.vAir0, 1.2, 1.9), sa: 0,      // fore-aft swing (rad, + = feet forward)
+      damp: big ? 0.5 : 0.85,
+      r: 0, rv: ly.two ? 0 : -ly.hand * 0.5 * kb,             // side to side
+      psi: 0, pv: ly.two ? 0 : ly.hand * 1.5 * kb,            // twist under the one arm; two hands hold him square
       legs: ly.hand < 0 ? { L: leg(5.2, 0.15, 3.6), R: leg(6.3, 0.19, 2.3) } : { L: leg(6.3, 0.19, 2.3), R: leg(5.2, 0.15, 3.6) },
       arm: { a: 0, v: 2.0 },
       hm0: null, hm2: { L: null, R: null }, q: Q(), q0: Q(), C: V(), Cv: V(), has: false, y: 0,
@@ -1018,7 +1051,7 @@ export class Player {
     hg.t += dt;
     const g = 9.81, L = 1.15;
     if (hg.phase === 'hang') {
-      const sa = -(g / L) * Math.sin(hg.s) - 0.85 * hg.sv;
+      const sa = -(g / L) * Math.sin(hg.s) - hg.damp * hg.sv;
       hg.sv += sa * dt; hg.s += hg.sv * dt; hg.sa = sa;
       hg.rv += (-(g / L) * Math.sin(hg.r) - 1.2 * hg.rv) * dt; hg.r += hg.rv * dt;
       hg.pv += (-2.6 * hg.psi - 1.1 * hg.pv) * dt; hg.psi += hg.pv * dt;
@@ -1324,7 +1357,7 @@ export class Player {
       omega = 15;
     } else if (scripted) {
       const dr = ly.airborne && !ly.power ? ly.airDir : ly.dir;
-      targetHeading = Math.atan2(dr.x, dr.z);
+      targetHeading = Math.atan2(dr.x, dr.z) + (ly.turn ? ly.turn * smoothstep(ly.Tg - 0.04, ly.Tg + 0.24, ly.t) : 0);
       omega = 14;
     } else if (hp) {
       targetHeading = hp.heading;       // eyes stay on the defender
@@ -1655,8 +1688,12 @@ export class Player {
     const mroll = ms.roll * 0.5 + (ly && !ly.two ? ly.hand * (ly.dunk ? 0.2 : 0.13) * layAir : 0)    // and lifts toward the rim
       + (sh && sh.hook ? sh.hook * 0.22 * hookAir : 0);
     // two-hand dunk: the back arches as the ball goes up over the head, then folds over the rim
+    // a cock-back bends him like a bow and snaps him shut
     let arch = 0;
-    if (ly && ly.two) {
+    if (ly && ly.cock) {
+      arch = -0.23 * smoothstep(ly.Tg, ly.Tg + 0.3, lt) * (1 - smoothstep(ly.tD - 0.13, ly.tD - 0.02, lt))
+        + 0.24 * smoothstep(ly.tD - 0.12, ly.tD + 0.02, lt) * (1 - smoothstep(ly.tD + 0.08, ly.tD + 0.4, lt));
+    } else if (ly && ly.two) {
       arch = -0.13 * smoothstep(ly.Tg - 0.05, ly.Tg + 0.2, lt) * (1 - smoothstep(ly.tD - 0.17, ly.tD - 0.03, lt))
         + 0.15 * smoothstep(ly.tD - 0.15, ly.tD + 0.02, lt) * (1 - smoothstep(ly.tD + 0.08, ly.tD + 0.4, lt));
     }
@@ -1909,7 +1946,8 @@ export class Player {
     if (ly && ly.dunk && ly.two) {
       const hg = ly.hang, relT = ly.released ? ly.relT : 1e9;
       const up = smoothstep(ly.ts, ly.Tg + 0.24, lt), sl = smoothstep(ly.tD - 0.15, ly.tD, lt);
-      let psi = lerp(lerp(96, 128, up), 52, sl * sl);
+      const back = ly.cock ? smoothstep(ly.Tg + 0.11, ly.Tg + 0.31, lt) : 0;      // behind the head: the hands end up under it
+      let psi = lerp(lerp(lerp(96, 128, up), 162, back), 52, sl * sl);
       if (ly.released) psi = lerp(52, -35, smoothstep(0, 0.07, lt - relT));
       psi *= DEG;
       const gk = ly.released ? smoothstep(0, DUNK.grab, lt - relT) : 0;
@@ -1919,11 +1957,11 @@ export class Player {
         if (hg.phase === 'drop') w = 1 - smoothstep(0, 0.26, hg.dropT);
       } else if (ly.released) w = 1 - smoothstep(ly.grabT + 0.03, ly.grabT + 0.25, lt);
       if (ly.released) _q5.copy(hg && hg.has ? hg.q : qy(this.heading, _q4)).invert();
-      const wrap = lerp(0.9, 0.7, up), back = Math.sqrt(1 - wrap * wrap);     // palms on the sides early, more behind it at the top
+      const wrap = lerp(0.9, 0.7, up), bk = Math.sqrt(1 - wrap * wrap);       // palms on the sides early, more behind it at the top
       for (const [key, s] of SIDES) {
         const isL = s > 0, shS = isL ? shoulderL : shoulderR;
         const f = _f.set(0, Math.sin(psi), Math.cos(psi));
-        const n = _n.set(-s * wrap, Math.sin(psi - Math.PI / 2) * back, Math.cos(psi - Math.PI / 2) * back);
+        const n = _n.set(-s * wrap, Math.sin(psi - Math.PI / 2) * bk, Math.cos(psi - Math.PI / 2) * bk);
         const q = basisQuat(f, n, isL ? _q4 : _q6).multiply(this.invHand[key]);
         const wrist = _w;
         if (!ly.released) {
@@ -1944,7 +1982,7 @@ export class Player {
           q.slerp(basisQuat(_f, _n, _q3).multiply(this.invHand[key]), gk);
         }
         (isL ? tL : tR).lerp(wrist, w);
-        (isL ? poleL : poleR).lerp(_c.set(s * 0.72, lerp(-0.4, -0.25, up), lerp(-0.6, 0.65, up)), w);
+        (isL ? poleL : poleR).lerp(_c.set(s * lerp(0.72, 0.5, back), lerp(-0.4, -0.25, up) + 0.55 * back, lerp(-0.6, 0.65, up) + 0.3 * back), w);
         if (isL) { wL = w; shotQL = q; } else { wR = w; shotQR = q; }
       }
     }
@@ -1955,7 +1993,8 @@ export class Player {
       const shS = isL ? shoulderL : shoulderR, shO = isL ? shoulderR : shoulderL;
       const tS = isL ? tL : tR, pS = isL ? poleL : poleR, tO = isL ? tR : tL, pO = isL ? poleR : poleL;
       const up = smoothstep(ly.ts, ly.Tg + 0.24, lt), sl = smoothstep(ly.tD - 0.15, ly.tD, lt);
-      let psi = lerp(lerp(100, 150, up), 55, sl * sl);
+      const back = ly.cock ? smoothstep(ly.Tg + 0.11, ly.Tg + 0.31, lt) : 0;      // wound back behind the head, elbow up
+      let psi = lerp(lerp(lerp(100, 150, up), 170, back), 55, sl * sl);
       if (ly.released) psi = lerp(55, -35, smoothstep(0, 0.07, lt - relT));
       psi *= DEG;
       const f = _f.set(0, Math.sin(psi), Math.cos(psi));
@@ -1987,12 +2026,13 @@ export class Player {
         qS.slerp(basisQuat(_f, _n, _q3).multiply(this.invHand[isL ? 'L' : 'R']), gk);
       }
       tS.lerp(wrist, wS);
-      pS.lerp(_c.set(h * lerp(0.6, 0.3, up), lerp(-0.4, -0.2, up), lerp(-0.7, 0.9, up)), wS);
+      pS.lerp(_c.set(h * lerp(0.6, 0.3, up) + h * 0.25 * back, lerp(-0.4, -0.2, up) + 0.6 * back, lerp(-0.7, 0.9, up)), wS);
 
       // the other arm: off the ball early, out for balance, then just hanging there
       const fly = smoothstep(ly.Tg - 0.06, ly.Tg + 0.16, lt) * (1 - smoothstep(ly.Tl - 0.05, ly.Tl + 0.2, lt));
       tO.lerp(_e.set(-h * 0.29, -0.45, 0.1).add(shO), fly * (1 - hangW));
       pO.lerp(_c.set(-h * 0.5, -0.2, -0.85), fly);
+      if (back > 0) tO.lerp(_e.set(-h * 0.2, 0.18, 0.5).add(shO), back * (1 - sl) * fly);      // pointing at the rim while the ball is back
       if (hg) {
         const sw = hg.arm.a;
         tO.lerp(_e.set(-h * 0.13, -0.53 * Math.cos(sw), 0.04 + 0.53 * Math.sin(sw)).add(shO), hangW * (hg.phase === 'drop' ? 1 - smoothstep(0.05, 0.3, hg.dropT) : 1));
@@ -2083,7 +2123,11 @@ export class Player {
         : lerp(0.75, 0.6, smoothstep(SHOT.takeoff, SHOT.takeoff + 0.2, st)) * (1 - smoothstep(SHOT.land - 0.03, SHOT.land + 0.07, st));
     }
     // layup footwork: plant the takeoff foot, drive the other knee, hang, land
-    let lyLegs = false;
+    let lyLegs = false, ckB = 0, ckW = 0;
+    if (ly && ly.cock) {
+      ckB = smoothstep(ly.Tg + 0.05, ly.Tg + 0.3, lt) * (1 - smoothstep(ly.tD - 0.1, ly.tD + 0.03, lt));
+      ckW = smoothstep(ly.tD - 0.08, ly.tD + 0.08, lt) * (1 - smoothstep(ly.tD + 0.14, ly.tD + 0.42, lt));
+    }
     if (ly) {
       if (!ly.planted && lt >= ly.ts) {
         ly.planted = true;
@@ -2091,9 +2135,10 @@ export class Player {
         ly.feet = {};
         for (const [key, sg] of SIDES) {
           const fl = this.footLocal[key];
-          const tk = key === ly.foot || ly.power;          // a standing dunk goes up off both feet
-          const lx = ly.power ? sg * 0.16 : tk ? sg * 0.07 : fl.x;
-          const lz = ly.power ? clamp(fl.z, -0.02, 0.2) : tk ? clamp(fl.z, zP - 0.08, zP + 0.1) : fl.z;
+          const tk = key === ly.foot || ly.power || ly.both;          // a standing dunk goes up off both feet
+          // a jump stop off the run: one, two, the second foot down just ahead of the first
+          const lx = ly.power ? sg * 0.16 : ly.both ? sg * 0.14 : tk ? sg * 0.07 : fl.x;
+          const lz = ly.power ? clamp(fl.z, -0.02, 0.2) : ly.both ? zP + (key === ly.foot ? 0.16 : 0.34) : tk ? clamp(fl.z, zP - 0.08, zP + 0.1) : fl.z;
           ly.feet[key] = {
             x: fl.x, z: fl.z, y: fl.y,
             w0: V().set(this.pos.x + fl.x * cosH + fl.z * sinH, 0, this.pos.z - fl.x * sinH + fl.z * cosH),
@@ -2201,11 +2246,19 @@ export class Player {
           lift = lerp(lift, 0, dk); fpitch = lerp(fpitch, 0.15, dk);
         }
       } else if (lyLegs) {
-        const f = ly.feet[side], tk = side === ly.foot || ly.power;
+        const f = ly.feet[side], tk = side === ly.foot || ly.power || ly.both;
         const u = saturate((lt - ly.ts) / LAY.plant), ua = saturate((lt - ly.Tg) / ly.Ta);
         fyaw = 0;
         if (tk) {
-          if (lt < ly.Tg) {
+          if (lt < ly.Tg && ly.both && side !== ly.foot) {
+            // the second foot of the jump stop swings through and lands a beat later
+            const k2 = smoothstep(0, 0.55, u);
+            this._local(_e.copy(f.w0).lerp(f.w1, k2), _c);
+            fx = _c.x; fz = _c.z;
+            lift = f.y * (1 - k2) + 0.05 * Math.sin(Math.PI * k2);
+            fpitch = lerp(-0.14 * (1 - smoothstep(0.4, 0.7, u)), 0.8, smoothstep(0.75, 1, u));
+            if (!f.down && u >= 0.55) { f.down = true; this.events.push({ type: 'step', strength: 1 }); }
+          } else if (lt < ly.Tg) {
             // heel down out in front, the body rides over it, up onto the toes
             this._local(_e.copy(f.w0).lerp(f.w1, smoothstep(0, 0.3, u)), _c);
             fx = _c.x; fz = _c.z;
@@ -2218,6 +2271,10 @@ export class Player {
             fz = lerp(lerp(f.off.z, -0.13, a), -0.05, b);
             lift = 0.08 * a * (1 - b);
             fpitch = lerp(0.8, 0.12, smoothstep(0.7, 1, ua));
+            if (ly.cock) {
+              // heels kicked up behind him while the ball is back, then whipped through with the slam
+              fz += -0.24 * ckB + 0.26 * ckW; lift += 0.22 * ckB + 0.05 * ckW; fpitch = lerp(fpitch, 0.95, ckB);
+            }
           }
         } else {
           // the free knee drives up and through, then reaches for the floor
@@ -2226,6 +2283,7 @@ export class Player {
           fz = lerp(lerp(f.z, 0.3, e), 0.15, d);
           lift = lerp(lerp(f.y, 0.4, e), 0, d) + 0.05 * Math.sin(Math.PI * e) * (1 - e);
           fpitch = lerp(0.55, 0, d);
+          if (ly.cock) { fz += -0.34 * ckB + 0.16 * ckW; lift += -0.1 * ckB; fpitch = lerp(fpitch, 0.9, ckB); }
         }
       }
       if (fb.t < 1) {

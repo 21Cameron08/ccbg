@@ -398,10 +398,14 @@ export const DUNK = {
   rB: 0.45,         // body this far short of the rim centre at the slam
   two: 0.42,        // straighter at the rim than this (sine of the angle off dead centre): both hands
   recover: 0.34,
+  wide: 78,         // finishes come from no further round the rim than this (degrees off straight on):
+                    // from the baseline he runs to that spot, so the body and the ball stay in front of the glass
 };
 const APPROACH = {
   layup: { rB: LAY_RB, kA: 0.66, tRel: LAY.ideal + LAY.stroke, vLo: [2.0, 1.7], vHi: (v0) => clamp(v0 + 0.3, 2.2, 4.6), vPref: (v0) => clamp(v0 * 0.8, 2.6, 4.4), vz0: (v0) => 3.15 + 0.35 * saturate((v0 - 2.5) / 4.6) },
   dunk: { rB: DUNK.rB, kA: 0.78, tRel: DUNK.at, vLo: [3.4, 3.0], vHi: () => 4.7, vPref: () => 4.3, vz0: () => DUNK.vz0 },
+  // off two feet: a jump stop kills most of the run, so it goes up from closer in and comes down nearer the rim
+  power: { rB: DUNK.rB, kA: 0.64, tRel: DUNK.at, vLo: [2.6, 2.2], vHi: () => 3.9, vPref: () => 3.3, vz0: () => DUNK.vz0 },
 };
 export function layupApproach(d, v0, gap, cadence, loose = false, kind = 'layup') {
   const A = APPROACH[kind], tRel = A.tRel, kA = A.kA;
